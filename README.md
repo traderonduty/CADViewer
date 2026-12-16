@@ -13,7 +13,10 @@ A browser-based viewer for AutoCAD **DWG** and **DXF** drawings. Drawings are re
 - **Inspector** for any object: layer, size, block attributes, handle
 - **Rooms**: area labels such as "SCADA ROOM 11.20 SQM" collected into a table, copyable as CSV
 - **Blocks**: count of each block, step through every copy
-- **Export**: vector PDF or PNG image, A4–A0, fit-to-page or true scale (1:50, 1:100, …), colour or black and white, line weight, optional title strip
+- **Export**: vector PDF or PNG image, A4–A0, fit-to-page or true scale (1:50, 1:100, …), colour or black and white, line weights from the drawing or uniform, optional title strip
+- **Chinese text in PDFs**: an embedded Chinese font (2 MB, downloaded only when a PDF with Chinese text is exported)
+- **Units**: set at the bottom right if a file's own unit setting is wrong; files that say inches but whose sheet frames are millimetre paper sizes are switched to mm automatically
+- **Sheets**: framed drawing sheets in model space are found automatically and listed in the Drawings panel; export one sheet, or several as a single multi-page PDF, with paper size and scale matched to each frame
 
 ## Deploy on GitHub Pages
 
@@ -53,5 +56,6 @@ To update the site later, upload the changed files again. GitHub caches files fo
 | @mlightcad/libredwg-web (GNU LibreDWG) | 0.8.0 | GPL-3.0 | https://github.com/mlightcad/libredwg-web |
 | @mlightcad/dxf-json | 1.2.8 | GPL-3.0 | https://github.com/mlight-lee/dxf-json |
 | jsPDF | 4.2.1 | MIT | https://github.com/parallax/jsPDF |
+| Noto Sans CJK SC (subset to GB2312, `lib/NotoSansSC-GB2312.ttf`) | 2.004 | SIL OFL 1.1 | https://github.com/notofonts/noto-cjk |
 
 Licence texts are in the `LICENSES` folder. Because the DWG and DXF readers are GPL-3.0, keep this repository's source available to the people who use the site (a public repository does this) and keep these notices in place.

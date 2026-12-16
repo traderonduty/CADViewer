@@ -79,5 +79,5 @@ export function dxfToDb(d) {
   // R12-style DXF: entities have no owner — keep them all in model space
   for (const e of entities) if (!e.ownerBlockRecordSoftId && ms) e.ownerBlockRecordSoftId = ms.handle;
   const layouts = d.objects?.byName?.LAYOUT || [];
-  return { header, tables, entities, objects: { LAYOUT: layouts }, blocks };
+  return { lwHundredths: true, header, tables, entities, objects: { LAYOUT: layouts }, blocks };
 }

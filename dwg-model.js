@@ -113,6 +113,16 @@ export function buildModel(db, opts = {}) {
   const LTSCALE = (header.LTSCALE || 1) * (header.CELTSCALE || 1);
   const warnings = [];
 
+  // line weights, in hundredths of a mm. DWG stores an index (29 = by layer, 30 = by block, 31 = default); DXF the value itself.
+  const LW_IDX = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
+  const lwRaw = (v) => {
+    if (v === undefined || v === null) return -1;
+    if (db.lwHundredths) return v;
+    if (v === 29) return -1; if (v === 30) return -2; if (v === 31 || v < 0 || v >= LW_IDX.length) return -3;
+    return LW_IDX[v];
+  };
+  const LW_DEFAULT = (header.LWDEFAULT > 0 && header.LWDEFAULT < 300) ? header.LWDEFAULT : 25;
+
   // layers
   const layerList = (db.tables?.LAYER?.entries || []);
   const layers = []; const layerIdx = new Map();
@@ -124,7 +134,7 @@ export function buildModel(db, opts = {}) {
     const rec = {
       name, color: aciToRgb(Math.abs(ci ?? 7) || 7),
       on: L ? !(L.off || ci < 0) : true, frozen: !!(L && L.frozen), locked: !!(L && L.locked),
-      ltype: (L && L.lineType) || 'Continuous', count: 0,
+      ltype: (L && L.lineType) || 'Continuous', count: 0, lw: L ? lwRaw(L.lineweight) : -3,
     };
     layerIdx.set(name, layers.length); layers.push(rec); return layers.length - 1;
   };
@@ -159,11 +169,12 @@ export function buildModel(db, opts = {}) {
 
   // styles = (layer, colour, dash) groups
   const styles = []; const styleIdx = new Map();
-  const styleOf = (li, rgb, dash, width) => {
+  const styleOf = (li, rgb, dash, width, lw) => {
     width = width > 0 ? +width.toPrecision(4) : 0;
-    const k = li + '|' + rgb + '|' + (dash ? dash.join(',') : '') + (width ? '|w' + width : '');
+    lw = lw > 0 ? lw : 0; // plotted line weight in hundredths of a mm (0 = thinnest)
+    const k = li + '|' + rgb + '|' + (dash ? dash.join(',') : '') + (width ? '|w' + width : '') + '|l' + lw;
     let s = styleIdx.get(k);
-    if (s === undefined) { s = styles.length; styleIdx.set(k, s); styles.push(width ? { layer: li, color: rgb, dash, width } : { layer: li, color: rgb, dash }); }
+    if (s === undefined) { s = styles.length; styleIdx.set(k, s); const o = { layer: li, color: rgb, dash, lw: lw / 100 }; if (width) o.width = width; styles.push(o); }
     return s;
   };
 
@@ -430,9 +441,13 @@ export function buildModel(db, opts = {}) {
       const ltName = resolveLtype(e, { ...ctx, li });
       const ltScale = LTSCALE * (e.lineTypeScale || 1) * mscale(m);
       const dash = dashFor(ltName, ltScale);
-      const style = () => styleOf(li, color, dash);
-      const plain = () => styleOf(li, color, null);
-      const sub = { li, color, ltype: ltName, inBlock: true, inDim: ctx.inDim };
+      let lw = lwRaw(e.lineweight);
+      if (lw === -1) { lw = layers[li].lw; if (lw === -1 || lw === -2) lw = -3; }
+      if (lw === -2) lw = ctx.lw ?? -3;
+      if (lw === -3) lw = LW_DEFAULT;
+      const style = () => styleOf(li, color, dash, 0, lw);
+      const plain = () => styleOf(li, color, null, 0, lw);
+      const sub = { li, color, ltype: ltName, inBlock: true, inDim: ctx.inDim, lw };
       if (!ctx.inBlock) layers[li].count++;
       switch (e.type) {
         case 'LINE': {
@@ -451,7 +466,7 @@ export function buildModel(db, opts = {}) {
           let wd = e.constantWidth || 0;
           if (!wd && e.type === 'POLYLINE2D' && e.startWidth && e.startWidth === e.endWidth) wd = e.startWidth;
           if (!wd && verts.length && verts.every(v => (v.startWidth || 0) > 0 && v.startWidth === verts[0].startWidth && (v.endWidth ?? v.startWidth) === v.startWidth)) wd = verts[0].startWidth;
-          emitPoly(pts, false, wd > 0 ? styleOf(li, color, dash, wd * mscale(m)) : style());
+          emitPoly(pts, false, wd > 0 ? styleOf(li, color, dash, wd * mscale(m), lw) : style());
           const vv = verts.map(v => tp(mm, v.x, v.y));
           vv.forEach((p, i) => { snap(p[0], p[1], 0, li); const q = vv[i + 1] || (closed ? vv[0] : null); if (q && !verts[i].bulge) snap((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 1, li); });
           // wide polylines (constant width) → also fill
@@ -854,4 +869,95 @@ export function analyze(model, measure) {
     rooms.push({ name, area, view, ti: t.i, x: t.x, y: t.y, raw: joined });
   }
   return { views: dedup, rooms, islands: islands.length };
+}
+
+// A drawing sheet has a margin border just inside its frame, or a full-length divider near one edge
+// (the line that separates the title block). Plain rectangles that group drawings have neither.
+function hasTitleBlock(sp, c, B) {
+  const w = B[2] - B[0], h = B[3] - B[1], tol = Math.max(w, h) * 0.005;
+  const test = (x0, y0, x1, y1) => {
+    if (x0 < B[0] - tol || y0 < B[1] - tol || x1 > B[2] + tol || y1 > B[3] + tol) return false;
+    const bw = x1 - x0, bh = y1 - y0;
+    const onEdge = Math.abs(x0 - B[0]) < tol && Math.abs(x1 - B[2]) < tol && Math.abs(y0 - B[1]) < tol && Math.abs(y1 - B[3]) < tol;
+    if (onEdge) return false; // the frame itself
+    if (bw >= 0.85 * w && bh >= 0.85 * h) return true; // margin border
+    if (bh >= 0.85 * h && bw <= 0.02 * w && Math.min(x0 - B[0], B[2] - x1) < 0.3 * w && Math.min(x0 - B[0], B[2] - x1) > tol) return true; // vertical divider
+    if (bw >= 0.85 * w && bh <= 0.02 * h && Math.min(y0 - B[1], B[3] - y1) < 0.3 * h && Math.min(y0 - B[1], B[3] - y1) > tol) return true; // horizontal divider
+    return false;
+  };
+  const polyBox = (p) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let q = sp.polyStart[p] * 2; q < sp.polyStart[p + 1] * 2; q += 2) { const x = sp.xy[q], y = sp.xy[q + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return [x0, y0, x1, y1]; };
+  const own = sp.ents[c.k];
+  for (let p = own.p0; p < own.p1; p++) if (test(...polyBox(p))) return true;
+  for (const e of sp.ents) {
+    if (e === own || !e.b || e.t === 'TEXT' || e.t === 'MTEXT' || e.p1 <= e.p0) continue;
+    const b = e.b; if (b[0] < B[0] - tol || b[1] < B[1] - tol || b[2] > B[2] + tol || b[3] > B[3] + tol) continue;
+    if (b[2] - b[0] < 0.85 * w && b[3] - b[1] < 0.85 * h) continue;
+    if (e.t === 'INSERT') { for (let p = e.p0; p < e.p1; p++) if (test(...polyBox(p))) return true; }
+    else if (test(...b)) return true;
+  }
+  return false;
+}
+
+// ---------- sheets: framed drawing sheets laid out in model space ----------
+// A sheet is a rectangular frame (closed polyline, or a title-block INSERT whose outline is a rectangle)
+// with a standard paper proportion (ISO A-series, ANSI or ARCH) that has drawing content inside it.
+const PAPER_RATIOS = [Math.SQRT2, 11 / 8.5, 17 / 11, 4 / 3, 1.5, 1.4];
+export function detectSheets(model) {
+  const sp = model.spaces[0]; if (!sp) return [];
+  const hs = sp.texts.map(t => t.h).sort((a, b) => a - b);
+  const medH = hs[hs.length >> 1] || 1;
+  const cands = [];
+  sp.ents.forEach((e, k) => {
+    if (!e.b || !['LWPOLYLINE', 'POLYLINE2D', 'INSERT'].includes(e.t) || e.p1 <= e.p0) return;
+    if (e.t === 'INSERT' && e.p1 - e.p0 > 30000) return;
+    // geometry-only extents (attribute text can stick out of a title block)
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let p = e.p0; p < e.p1; p++) for (let q = sp.polyStart[p] * 2; q < sp.polyStart[p + 1] * 2; q += 2) {
+      const x = sp.xy[q], y = sp.xy[q + 1]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    const w = x1 - x0, h = y1 - y0; if (!(w > 0 && h > 0)) return;
+    if (Math.min(w, h) < medH * 25) return;
+    const r = Math.max(w, h) / Math.min(w, h);
+    if (!PAPER_RATIOS.some(R => Math.abs(r / R - 1) < 0.025)) return;
+    // how much of the outline is drawn along the four edges
+    const tol = Math.max(w, h) * 0.003; let along = 0;
+    for (let p = e.p0; p < e.p1; p++) for (let q = sp.polyStart[p] * 2; q < sp.polyStart[p + 1] * 2 - 2; q += 2) {
+      const ax = sp.xy[q], ay = sp.xy[q + 1], bx = sp.xy[q + 2], by = sp.xy[q + 3];
+      const onX = (v) => Math.abs(v - x0) < tol ? 1 : Math.abs(v - x1) < tol ? 2 : 0, onY = (v) => Math.abs(v - y0) < tol ? 1 : Math.abs(v - y1) < tol ? 2 : 0;
+      if ((onX(ax) && onX(ax) === onX(bx)) || (onY(ay) && onY(ay) === onY(by))) along += Math.hypot(bx - ax, by - ay);
+    }
+    if (along < 2 * (w + h) * 0.9) return;
+    cands.push({ k, box: [x0, y0, x1, y1], area: w * h });
+  });
+  // keep the outermost frame where frames nest or overlap (paper edge vs. margin border)
+  cands.sort((a, b) => b.area - a.area);
+  const kept = [];
+  const ov = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  for (const c of cands) if (!kept.some(o => ov(o.box, c.box) > c.area * 0.6)) kept.push(c);
+  // must hold some drawing content
+  const sheets = [];
+  for (const c of kept) {
+    const b = c.box; let n = 0;
+    for (const e of sp.ents) { if (!e.b) continue; const x = (e.b[0] + e.b[2]) / 2, y = (e.b[1] + e.b[3]) / 2; if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) n++; }
+    if (n < 12) continue;
+    if (!hasTitleBlock(sp, c, b)) continue;
+    // name: the largest text on the sheet, preferring text outside the title-block bands at the right and bottom
+    const w = b[2] - b[0], h = b[3] - b[1]; let best = null, bestS = 0, any = null, anyS = 0;
+    for (const t of sp.texts) {
+      if (t.x < b[0] || t.x > b[2] || t.y < b[1] || t.y > b[3]) continue;
+      const str = t.lines.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim(); if (!str || str.length > 80) continue;
+      const s = t.h * Math.max(...t.lines.map(l => l.hf || 1));
+      if (s > anyS) { anyS = s; any = str; }
+      if (t.x < b[2] - w * 0.18 && t.y > b[1] + h * 0.12 && s > bestS) { bestS = s; best = str; }
+    }
+    sheets.push({ k: c.k, box: b, name: best || any || '' });
+  }
+  // reading order: rows from the top, then left to right
+  sheets.sort((a, b) => {
+    const ha = a.box[3] - a.box[1], hb = b.box[3] - b.box[1];
+    const ca = (a.box[1] + a.box[3]) / 2, cb = (b.box[1] + b.box[3]) / 2;
+    return Math.abs(ca - cb) > Math.min(ha, hb) * 0.5 ? cb - ca : a.box[0] - b.box[0];
+  });
+  sheets.forEach((s, i) => { s.n = i + 1; if (!s.name) s.name = 'Sheet ' + (i + 1); });
+  return sheets;
 }
