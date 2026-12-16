@@ -415,7 +415,7 @@ export function buildModel(db, opts = {}) {
       const color = resolveColor(e, ctx);
       st.texts.push({
         x, y, r: Math.atan2(vy, vx), h, wf: (opt.wf || 1) * (sy ? sx / sy : 1), mir: det < 0,
-        lines: opt.lines, ax: opt.ax, ay: opt.ay, mw: opt.mw ? opt.mw * sx : 0, ls: opt.ls || 1,
+        lines: opt.lines, ax: opt.ax, ay: opt.ay, mw: opt.mw ? opt.mw * sx : 0, ls: opt.ls || 1, fit: opt.fit ? opt.fit * sx : 0, fm: opt.fitMode || 0,
         s: styleOf(ctx.li, color, null), e: curEnt, kind: e.type,
       });
       const est = Math.max(...opt.lines.map(l => l.text.length * (l.hf || 1))) * h * 0.6 * (opt.wf || 1);
@@ -433,12 +433,19 @@ export function buildModel(db, opts = {}) {
       // d = TEXT-like data (TEXT, or ATTRIB.text)
       const hal = d.halign || 0, val = d.valign || 0;
       const useAlign = (hal || val) && d.endPoint && (d.endPoint.x || d.endPoint.y);
-      const p = useAlign ? d.endPoint : (d.startPoint || d.insertionPoint || { x: 0, y: 0 });
-      const [ax, ay] = useAlign ? textAnchor(hal, val) : [0, 0];
+      let p = useAlign ? d.endPoint : (d.startPoint || d.insertionPoint || { x: 0, y: 0 });
+      let [ax, ay] = useAlign ? textAnchor(hal, val) : [0, 0];
+      let rot = d.rotation || 0, fit = 0, fitMode = 0;
+      // Aligned (3) and Fit (5): the text runs from the start point to the end point, on the baseline.
+      // Fit stretches only its width; Aligned scales width and height together.
+      if ((hal === 3 || hal === 5) && d.startPoint && d.endPoint) {
+        const dx = d.endPoint.x - d.startPoint.x, dy = d.endPoint.y - d.startPoint.y, L = Math.hypot(dx, dy);
+        if (L > 0) { p = d.startPoint; ax = 0; ay = 0; rot = Math.atan2(dy, dx); fit = L; fitMode = hal; }
+      }
       let lines = [{ text: cleanSpecials(d.text), hf: 1 }];
       if (e.mtextFlag === 2 || (/\\P|\{\\/.test(d.text || ''))) lines = parseMText(d.text, d.textHeight);
       if (!lines.length || !lines.some(l => l.text.trim())) return;
-      addText(ocs(d, m, zOf(d.startPoint) || d.elevation || 0), { x: p.x, y: p.y, rot: d.rotation || 0, h: d.textHeight || 1, wf: d.xScale || 1, lines, ax, ay }, ctx, e);
+      addText(ocs(d, m, zOf(d.startPoint) || d.elevation || 0), { x: p.x, y: p.y, rot, h: d.textHeight || 1, wf: d.xScale || 1, lines, ax, ay, fit, fitMode }, ctx, e);
     }
 
     function emit(e, m, ctx, depth) {
@@ -651,7 +658,7 @@ export function buildModel(db, opts = {}) {
       }
       case 'CIRCLE': info.push(['Center', P(e.center), 'pt'], ['Radius', e.radius, 'len'], ['Diameter', e.radius * 2, 'len'], ['Area', Math.PI * e.radius * e.radius, 'area']); break;
       case 'ARC': { let sw = e.endAngle - e.startAngle; while (sw <= 0) sw += Math.PI * 2; info.push(['Center', P(e.center), 'pt'], ['Radius', e.radius, 'len'], ['Start angle', e.startAngle, 'ang'], ['End angle', e.endAngle, 'ang'], ['Arc length', sw * e.radius, 'len']); break; }
-      case 'TEXT': info.push(['Text', cleanSpecials(e.text), 's'], ['Height', e.textHeight, 'len'], ['Style', e.styleName || '', 's']); break;
+      case 'TEXT': info.push(['Text', cleanSpecials(e.text), 's'], ['Height', e.textHeight, 'len'], ['Style', e.styleName || '', 's'], ['Justify', (['Left', 'Center', 'Right', 'Aligned', 'Middle', 'Fit'][e.halign || 0] || 'Left') + (e.valign ? ' · ' + ['Baseline', 'Bottom', 'Middle', 'Top'][e.valign] : ''), 's'], ['Width factor', e.xScale ?? 1, 'n']); break;
       case 'MTEXT': info.push(['Text', parseMText(e.text).map(l => l.text).join('\n'), 's'], ['Height', e.textHeight, 'len'], ['Style', e.styleName || '', 's']); break;
       case 'INSERT': {
         info.push(['Block', e.name, 's'], ['Position', P(e.insertionPoint), 'pt'], ['Scale', `${+(e.xScale ?? 1).toFixed(4)} × ${+(e.yScale ?? 1).toFixed(4)}`, 's'], ['Rotation', e.rotation || 0, 'ang']);
