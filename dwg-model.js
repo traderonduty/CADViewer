@@ -30,17 +30,19 @@ export function aciToRgb(i) { return i === 7 ? FG : ACI[Math.abs(i) & 255]; }
 // Returns [{text, hf}] lines, hf = height factor relative to entity height.
 // baseH: the entity's text height, so absolute heights (\H250;) become factors of it.
 // Each line gets hf (height factor) and wf (width factor, from \W) of its first visible character.
-export function parseMText(raw, baseH, keepTrailing) {
+export function parseMText(raw, baseH, keepTrailing, baseKind) {
   if (!raw) return [];
-  const lines = []; let cur = ''; let curHf = null, curWf = null;
-  let h = 1, w = 1; const stack = [];
-  const push = () => { lines.push({ text: cur.replace(/\s+$/, ''), hf: curHf ?? h, wf: curWf ?? w }); cur = ''; curHf = null; curWf = null; };
-  const add = (s) => { if (curHf === null && s.trim()) { curHf = h; curWf = w; } cur += s; };
+  const lines = []; let cur = ''; let curHf = null, curWf = null, curMax = 0, curFk = null;
+  let h = 1, w = 1, fk = baseKind || ''; const stack = [];
+  // hf/wf: size of the line's first visible character (used to draw it).
+  // lh: the line's height = its tallest character, spaces included, as AutoCAD lays lines out.
+  const push = () => { lines.push({ text: cur.replace(/\s+$/, ''), hf: curHf ?? h, wf: curWf ?? w, lh: Math.max(curMax, curHf ?? 0) || h, fk: curFk ?? fk }); cur = ''; curHf = null; curWf = null; curMax = 0; curFk = null; };
+  const add = (s) => { if (curHf === null && s.trim()) { curHf = h; curWf = w; curFk = fk; } if (s.length) curMax = Math.max(curMax, h); cur += s; };
   let i = 0; const s = raw;
   while (i < s.length) {
     const c = s[i];
-    if (c === '{') { stack.push([h, w]); i++; continue; }
-    if (c === '}') { if (stack.length) [h, w] = stack.pop(); i++; continue; }
+    if (c === '{') { stack.push([h, w, fk]); i++; continue; }
+    if (c === '}') { if (stack.length) [h, w, fk] = stack.pop(); i++; continue; }
     if (c === '\\' && i + 1 < s.length) {
       const k = s[i + 1];
       if (k === 'P') { push(); i += 2; continue; }
@@ -65,6 +67,7 @@ export function parseMText(raw, baseH, keepTrailing) {
             else h = baseH > 0 ? n / baseH : n;           // absolute: \H250; → factor of the entity height
           }
           if ((k === 'W' || k === 'w') && isFinite(n) && n > 0) w = /x$/i.test(v) ? w * n : n;
+          if (k === 'f') fk = 'ttf'; else if (k === 'F') fk = /\.ttf|\.ttc|\.otf/i.test(v) ? 'ttf' : 'shx';
           i = end + 1; continue;
         }
       }
@@ -74,10 +77,10 @@ export function parseMText(raw, baseH, keepTrailing) {
     add(c); i++;
   }
   push();
-  for (const l of lines) { if (!(l.hf > 0.02 && l.hf < 50)) l.hf = 1; if (!(l.wf > 0.05 && l.wf < 10)) l.wf = 1; }
+  for (const l of lines) { if (!(l.hf > 0.02 && l.hf < 50)) l.hf = 1; if (!(l.wf > 0.05 && l.wf < 10)) l.wf = 1; if (!(l.lh > 0.02 && l.lh < 50)) l.lh = l.hf; }
   // AutoCAD keeps empty paragraphs at the end of MTEXT: they take up space and move bottom- and middle-anchored text up
   if (!keepTrailing) while (lines.length && !lines[lines.length - 1].text) lines.pop();
-  return lines.map(l => ({ text: cleanSpecials(l.text), hf: l.hf, wf: l.wf }));
+  return lines.map(l => ({ text: cleanSpecials(l.text), hf: l.hf, wf: l.wf, lh: l.lh, fk: l.fk }));
 }
 export function cleanSpecials(t) {
   return String(t ?? '')
@@ -185,6 +188,10 @@ export function buildModel(db, opts = {}) {
   const styleWF = new Map();
   for (const st of db.tables?.STYLE?.entries || []) { const f = st.widthFactor ?? st.xScale ?? st.widthScaleFactor; if (f > 0.05 && f < 10) styleWF.set(String(st.name).toUpperCase(), f); }
   const wfOfStyle = (name) => styleWF.get(String(name || 'STANDARD').toUpperCase()) || 1;
+  // font kind: Chinese in AutoCAD's SHX big fonts is about one text height wide; in TrueType fonts (宋体 etc.) about 1.4
+  const styleFK = new Map();
+  for (const st of db.tables?.STYLE?.entries || []) { const f = String(st.font || st.fontFileName || st.primaryFontFileName || ''); styleFK.set(String(st.name).toUpperCase(), /\.shx$/i.test(f) || (!/\.(ttf|ttc|otf)$/i.test(f) && !!st.bigFont) ? 'shx' : f ? 'ttf' : 'shx'); }
+  const fkOfStyle = (name) => styleFK.get(String(name || 'STANDARD').toUpperCase()) || 'shx';
 
   // blocks
   const blocks = new Map();
@@ -444,7 +451,8 @@ export function buildModel(db, opts = {}) {
         if (L > 0) { p = d.startPoint; ax = 0; ay = 0; rot = Math.atan2(dy, dx); fit = L; fitMode = hal; }
       }
       let lines = [{ text: cleanSpecials(d.text), hf: 1 }];
-      if (e.mtextFlag === 2 || (/\\P|\{\\/.test(d.text || ''))) lines = parseMText(d.text, d.textHeight);
+      if (e.mtextFlag === 2 || (/\\P|\{\\/.test(d.text || ''))) lines = parseMText(d.text, d.textHeight, false, fkOfStyle(d.styleName || e.styleName));
+      else lines[0].fk = fkOfStyle(d.styleName || e.styleName);
       if (!lines.length || !lines.some(l => l.text.trim())) return;
       addText(ocs(d, m, zOf(d.startPoint) || d.elevation || 0), { x: p.x, y: p.y, rot, h: d.textHeight || 1, wf: d.xScale || 1, lines, ax, ay, fit, fitMode }, ctx, e);
     }
@@ -541,7 +549,7 @@ export function buildModel(db, opts = {}) {
         case 'TEXT': emitTextEnt(e, m, { ...ctx, li }, e); break;
         case 'ATTRIB': if (!(e.flags & 1)) emitTextEnt(e, m, { ...ctx, li }, e.text || {}); break;
         case 'MTEXT': {
-          const lines = parseMText(e.text, e.textHeight, true);
+          const lines = parseMText(e.text, e.textHeight, true, fkOfStyle(e.styleName));
           if (!lines.length || !lines.some(l => l.text.trim())) break;
           let rot = e.rotation || 0;
           if (e.direction && (e.direction.x || e.direction.y)) rot = Math.atan2(e.direction.y, e.direction.x);

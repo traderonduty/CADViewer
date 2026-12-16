@@ -357,6 +357,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
         <p>Choose a DWG or DXF file, or drop one anywhere on this window. The file is read inside your browser and is never uploaded.</p>
         <button class="primary" id="startOpen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5h6l2 2h8v12z"/></svg>Open DWG or DXF</button>
         <ul><li>DWG from AutoCAD 2000 up to 2018 and later</li><li>ASCII DXF from any CAD program</li></ul>
+        <p class="note" id="appVer">Version 2026.12.16-5</p>
       </div>
     </div>
     <div class="overlay" id="loading" hidden>
@@ -428,7 +429,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
 </div>
 
 <script type="module">
-import { analyze, detectSheets, FG } from './dwg-model.js';
+import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.16-5';
 
 const $ = (s) => document.querySelector(s);
 const cv = $('#cv'); let ctx = cv.getContext('2d');
@@ -521,7 +522,7 @@ function invalidate() { if (!dirty) { dirty = true; requestAnimationFrame(frame)
 function frame() { if (dirty) render(); }
 
 // ---------------- loading ----------------
-const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=2026.12.16-5', import.meta.url), { type: 'module' });
 let loadT0 = 0, steps = [];
 function step(label) {
   const ul = $('#steps');
@@ -566,10 +567,10 @@ const CJK_G = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303
 const wrapUnits = (s) => s.match(/\s+|[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]|[^\s\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]+/g) || [];
 function layoutText(t) {
   // local frame: x right along text, y up; units = drawing units before wf
-  const K = (hf, str) => {
+  const K = (hf, str, fk) => {
     const base = (t.h * hf / 0.7) / 100; // font scale so that cap height ≈ h
     const n = (str.match(CJK_G) || []).length;
-    if (!n) return base;
+    if (!n || fk === 'ttf') return base; // TrueType Chinese fonts are drawn at full size
     // shrink lines that are mostly CJK so each character is about one text height wide, as AutoCAD draws them
     const share = n / Math.max(1, str.replace(/\s/g, '').length);
     return base * (1 - 0.3 * share);
@@ -577,10 +578,10 @@ function layoutText(t) {
   let lines = [];
   const fits = (str, k, wmax) => measureText(str) * k <= wmax;
   for (const l of t.lines) {
-    const hf = l.hf || 1, k0 = K(hf, l.text || ''), kx = k0 * (l.wf || 1); // kx: horizontal scale incl. inline \W width factor
+    const hf = l.hf || 1, k0 = K(hf, l.text || '', l.fk), kx = k0 * (l.wf || 1); // kx: horizontal scale incl. inline \W width factor
     const k = kx; // wrapping measures the real (scaled) width
     const wmax = t.mw ? t.mw / (t.wf || 1) : 0;
-    const L = (s2) => ({ s: s2, hf, k: k0, kx });
+    const L = (s2) => ({ s: s2, hf, k: k0, kx, lh: l.lh || hf, fk: l.fk });
     if (wmax > 0 && l.text && !fits(l.text, k, wmax * 1.02)) {
       let cur = '';
       for (let u of wrapUnits(l.text)) {
@@ -606,8 +607,8 @@ function layoutText(t) {
   lines.forEach((l, i) => {
     l.w = measureText(l.s) * l.kx;
     maxW = Math.max(maxW, l.w);
-    if (i === 0) y = t.mt ? -t.h * l.hf : 0;
-    else y -= 1.667 * t.h * (lines[i - 1].hf + l.hf) / 2 * (t.ls || 1); // lines of different heights: space by both
+    if (i === 0) y = t.mt ? -t.h * l.lh : 0; // MTEXT: first baseline sits one line-height below the top
+    else y -= 1.667 * t.h * (lines[i - 1].lh + l.lh) / 2 * (t.ls || 1); // lines of different heights: space by both
     l.y = y;
   });
   const top = t.mt ? 0 : t.h * (lines[0]?.hf || 1);
@@ -1691,7 +1692,7 @@ function pdfSpace(doc, i, M, k, vr, o, gs) {
       const str = pdfFontFor(doc, l.s); if (!str) continue;
       const hMm = t.h * (l.hf || 1) * k;
       let pt = hMm / 0.718 * 72 / 25.4;
-      if (pdfCjk && CJK.test(str)) { const n = (str.match(CJK_G) || []).length, share = n / Math.max(1, str.replace(/\s/g, '').length); pt = hMm / 0.72 * (1 - 0.3 * share) * 72 / 25.4; } // same sizing as on screen
+      if (pdfCjk && CJK.test(str)) { const n = (str.match(CJK_G) || []).length, share = n / Math.max(1, str.replace(/\s/g, '').length); pt = hMm / 0.72 * (l.fk === 'ttf' ? 1 : 1 - 0.3 * share) * 72 / 25.4; } // same sizing as on screen
       doc.setFontSize(pt);
       const wWorld = doc.getTextWidth(str) * ((l.kx ?? l.k) / l.k) / k;
       const lx = -t.ax * wWorld;
