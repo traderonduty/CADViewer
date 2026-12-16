@@ -28,17 +28,19 @@ export function aciToRgb(i) { return i === 7 ? FG : ACI[Math.abs(i) & 255]; }
 
 // ---------- MTEXT parsing ----------
 // Returns [{text, hf}] lines, hf = height factor relative to entity height.
-export function parseMText(raw) {
+// baseH: the entity's text height, so absolute heights (\H250;) become factors of it.
+// Each line gets hf (height factor) and wf (width factor, from \W) of its first visible character.
+export function parseMText(raw, baseH) {
   if (!raw) return [];
-  const lines = []; let cur = ''; let curHf = null;
-  let h = 1; const stack = [];
-  const push = () => { lines.push({ text: cur.replace(/\s+$/, ''), hf: curHf ?? h }); cur = ''; curHf = null; };
-  const add = (s) => { if (curHf === null && s.trim()) curHf = h; cur += s; };
+  const lines = []; let cur = ''; let curHf = null, curWf = null;
+  let h = 1, w = 1; const stack = [];
+  const push = () => { lines.push({ text: cur.replace(/\s+$/, ''), hf: curHf ?? h, wf: curWf ?? w }); cur = ''; curHf = null; curWf = null; };
+  const add = (s) => { if (curHf === null && s.trim()) { curHf = h; curWf = w; } cur += s; };
   let i = 0; const s = raw;
   while (i < s.length) {
     const c = s[i];
-    if (c === '{') { stack.push(h); i++; continue; }
-    if (c === '}') { if (stack.length) h = stack.pop(); i++; continue; }
+    if (c === '{') { stack.push([h, w]); i++; continue; }
+    if (c === '}') { if (stack.length) [h, w] = stack.pop(); i++; continue; }
     if (c === '\\' && i + 1 < s.length) {
       const k = s[i + 1];
       if (k === 'P') { push(); i += 2; continue; }
@@ -57,11 +59,12 @@ export function parseMText(raw) {
       if ('HhCcFfQqTtWwApacf'.includes(k)) {
         const end = s.indexOf(';', i);
         if (end > 0) {
-          if (k === 'H' || k === 'h') {
-            const v = s.slice(i + 2, end);
-            const n = parseFloat(v);
-            if (isFinite(n) && n > 0) h = /x$/i.test(v) ? h * n : n; // absolute heights treated as factor (best effort)
+          const v = s.slice(i + 2, end), n = parseFloat(v);
+          if ((k === 'H' || k === 'h') && isFinite(n) && n > 0) {
+            if (/x$/i.test(v)) h = h * n;                 // relative: \H0.7x;
+            else h = baseH > 0 ? n / baseH : n;           // absolute: \H250; → factor of the entity height
           }
+          if ((k === 'W' || k === 'w') && isFinite(n) && n > 0) w = /x$/i.test(v) ? w * n : n;
           i = end + 1; continue;
         }
       }
@@ -71,10 +74,9 @@ export function parseMText(raw) {
     add(c); i++;
   }
   push();
-  // absolute \H values (e.g. \H250;) get mixed with factors; clamp silly results
-  for (const l of lines) { if (!(l.hf > 0.05 && l.hf < 20)) l.hf = 1; }
+  for (const l of lines) { if (!(l.hf > 0.02 && l.hf < 50)) l.hf = 1; if (!(l.wf > 0.05 && l.wf < 10)) l.wf = 1; }
   while (lines.length && !lines[lines.length - 1].text) lines.pop();
-  return lines.map(l => ({ text: cleanSpecials(l.text), hf: l.hf }));
+  return lines.map(l => ({ text: cleanSpecials(l.text), hf: l.hf, wf: l.wf }));
 }
 export function cleanSpecials(t) {
   return String(t ?? '')
@@ -177,6 +179,11 @@ export function buildModel(db, opts = {}) {
     if (s === undefined) { s = styles.length; styleIdx.set(k, s); const o = { layer: li, color: rgb, dash, lw: lw / 100 }; if (width) o.width = width; styles.push(o); }
     return s;
   };
+
+  // text styles: paragraph text takes its width factor from its style (single-line text stores its own)
+  const styleWF = new Map();
+  for (const st of db.tables?.STYLE?.entries || []) { const f = st.widthFactor ?? st.xScale ?? st.widthScaleFactor; if (f > 0.05 && f < 10) styleWF.set(String(st.name).toUpperCase(), f); }
+  const wfOfStyle = (name) => styleWF.get(String(name || 'STANDARD').toUpperCase()) || 1;
 
   // blocks
   const blocks = new Map();
@@ -429,7 +436,7 @@ export function buildModel(db, opts = {}) {
       const p = useAlign ? d.endPoint : (d.startPoint || d.insertionPoint || { x: 0, y: 0 });
       const [ax, ay] = useAlign ? textAnchor(hal, val) : [0, 0];
       let lines = [{ text: cleanSpecials(d.text), hf: 1 }];
-      if (e.mtextFlag === 2 || (/\\P|\{\\/.test(d.text || ''))) lines = parseMText(d.text);
+      if (e.mtextFlag === 2 || (/\\P|\{\\/.test(d.text || ''))) lines = parseMText(d.text, d.textHeight);
       if (!lines.length || !lines.some(l => l.text.trim())) return;
       addText(ocs(d, m, zOf(d.startPoint) || d.elevation || 0), { x: p.x, y: p.y, rot: d.rotation || 0, h: d.textHeight || 1, wf: d.xScale || 1, lines, ax, ay }, ctx, e);
     }
@@ -526,14 +533,14 @@ export function buildModel(db, opts = {}) {
         case 'TEXT': emitTextEnt(e, m, { ...ctx, li }, e); break;
         case 'ATTRIB': if (!(e.flags & 1)) emitTextEnt(e, m, { ...ctx, li }, e.text || {}); break;
         case 'MTEXT': {
-          const lines = parseMText(e.text);
+          const lines = parseMText(e.text, e.textHeight);
           if (!lines.length || !lines.some(l => l.text.trim())) break;
           let rot = e.rotation || 0;
           if (e.direction && (e.direction.x || e.direction.y)) rot = Math.atan2(e.direction.y, e.direction.x);
           const ap = e.attachmentPoint || 1;
           const ax = [0, 0, 0.5, 1][((ap - 1) % 3) + 1];
           const ay = ap <= 3 ? 1 : ap <= 6 ? 0.5 : 0;
-          addText(m, { x: e.insertionPoint.x, y: e.insertionPoint.y, rot, h: e.textHeight || 1, wf: 1, lines, ax, ay, mw: e.rectWidth || 0, ls: e.lineSpacing || 1, mtext: true }, { ...ctx, li }, e);
+          addText(m, { x: e.insertionPoint.x, y: e.insertionPoint.y, rot, h: e.textHeight || 1, wf: wfOfStyle(e.styleName), lines, ax, ay, mw: e.rectWidth || 0, ls: e.lineSpacing || 1, mtext: true }, { ...ctx, li }, e);
           st.texts[st.texts.length - 1] && (st.texts[st.texts.length - 1].mt = 1);
           break;
         }
@@ -567,7 +574,7 @@ export function buildModel(db, opts = {}) {
             }
           }
           if (e.textContent && e.textAnchor) {
-            const lines = parseMText(e.textContent);
+            const lines = parseMText(e.textContent, e.textHeight);
             let h = e.textHeight || 2.5; if (h < 20 && (e.contentScale || 1) > 1) h *= e.contentScale;
             addText(m, { x: e.textAnchor.x, y: e.textAnchor.y, rot: 0, h, wf: 1, lines, ax: 0, ay: 1 }, { ...ctx, li }, e);
           }

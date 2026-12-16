@@ -577,30 +577,32 @@ function layoutText(t) {
   let lines = [];
   const fits = (str, k, wmax) => measureText(str) * k <= wmax;
   for (const l of t.lines) {
-    const hf = l.hf || 1, k = K(hf, l.text || '');
+    const hf = l.hf || 1, k0 = K(hf, l.text || ''), kx = k0 * (l.wf || 1); // kx: horizontal scale incl. inline \W width factor
+    const k = kx; // wrapping measures the real (scaled) width
     const wmax = t.mw ? t.mw / (t.wf || 1) : 0;
+    const L = (s2) => ({ s: s2, hf, k: k0, kx });
     if (wmax > 0 && l.text && !fits(l.text, k, wmax * 1.02)) {
       let cur = '';
       for (let u of wrapUnits(l.text)) {
         if (!cur.trim() && /^\s+$/.test(u) && lines.length && cur === '') continue;
         const noStart = /^[，。、；：！？）」』】》〉,.;:!?)\]}%]$/.test(u); // punctuation that may not begin a line
-        if (cur.trim() && !noStart && !fits((cur + u).trimEnd(), k, wmax)) { lines.push({ s: cur.trimEnd(), hf, k }); cur = /^\s+$/.test(u) ? '' : u; }
+        if (cur.trim() && !noStart && !fits((cur + u).trimEnd(), k, wmax)) { lines.push(L(cur.trimEnd())); cur = /^\s+$/.test(u) ? '' : u; }
         else cur += u;
         // a single word wider than the box: break it by character
         while (!noStart && !fits(cur, k, wmax) && cur.length > 1) {
           let i = cur.length - 1; while (i > 1 && !fits(cur.slice(0, i), k, wmax)) i--;
-          lines.push({ s: cur.slice(0, i), hf, k }); cur = cur.slice(i);
+          lines.push(L(cur.slice(0, i))); cur = cur.slice(i);
         }
       }
-      if (cur.trim()) lines.push({ s: cur.trimEnd(), hf, k });
-    } else lines.push({ s: l.text, hf, k });
+      if (cur.trim()) lines.push(L(cur.trimEnd()));
+    } else lines.push(L(l.text));
   }
   let y = 0, maxW = 0;
   lines.forEach((l, i) => {
-    l.w = measureText(l.s) * l.k;
+    l.w = measureText(l.s) * l.kx;
     maxW = Math.max(maxW, l.w);
     if (i === 0) y = t.mt ? -t.h * l.hf : 0;
-    else y -= 1.667 * t.h * l.hf * (t.ls || 1);
+    else y -= 1.667 * t.h * (lines[i - 1].hf + l.hf) / 2 * (t.ls || 1); // lines of different heights: space by both
     l.y = y;
   });
   const top = t.mt ? 0 : t.h * (lines[0]?.hf || 1);
@@ -1077,7 +1079,7 @@ function drawSpace(i, M, sDev, vr, quick, isModel) {
     const B = mul(M, [c * wf, s * wf, -s, c, t.x, t.y]);
     for (const l of t.L) {
       if (!l.s) continue;
-      const m2 = mul(B, [l.k, 0, 0, -l.k, l.x, l.y]);
+      const m2 = mul(B, [l.kx ?? l.k, 0, 0, -l.k, l.x, l.y]);
       ctx.setTransform(m2[0], m2[1], m2[2], m2[3], m2[4], m2[5]);
       ctx.fillText(l.s, 0, 0);
     }
@@ -1686,13 +1688,13 @@ function pdfSpace(doc, i, M, k, vr, o, gs) {
       let pt = hMm / 0.718 * 72 / 25.4;
       if (pdfCjk && CJK.test(str)) { const n = (str.match(CJK_G) || []).length, share = n / Math.max(1, str.replace(/\s/g, '').length); pt = hMm / 0.72 * (1 - 0.3 * share) * 72 / 25.4; } // same sizing as on screen
       doc.setFontSize(pt);
-      const wWorld = doc.getTextWidth(str) / k;
+      const wWorld = doc.getTextWidth(str) * ((l.kx ?? l.k) / l.k) / k;
       const lx = -t.ax * wWorld;
       const wx = t.x + c * wf * lx - s2 * l.y, wy = t.y + s2 * wf * lx + c * l.y;
       const [px, py] = T(wx, wy);
       const opt = { baseline: 'alphabetic' };
       if (Math.abs(t.r) > 1e-4) opt.angle = t.r * 180 / Math.PI;
-      if (Math.abs(wf - 1) > 0.01) opt.horizontalScale = wf;
+      const hs = wf * ((l.kx ?? l.k) / l.k); if (Math.abs(hs - 1) > 0.01) opt.horizontalScale = hs;
       doc.text(str, px, py, opt);
     }
   }
