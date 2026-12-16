@@ -30,7 +30,7 @@ export function aciToRgb(i) { return i === 7 ? FG : ACI[Math.abs(i) & 255]; }
 // Returns [{text, hf}] lines, hf = height factor relative to entity height.
 // baseH: the entity's text height, so absolute heights (\H250;) become factors of it.
 // Each line gets hf (height factor) and wf (width factor, from \W) of its first visible character.
-export function parseMText(raw, baseH) {
+export function parseMText(raw, baseH, keepTrailing) {
   if (!raw) return [];
   const lines = []; let cur = ''; let curHf = null, curWf = null;
   let h = 1, w = 1; const stack = [];
@@ -75,7 +75,8 @@ export function parseMText(raw, baseH) {
   }
   push();
   for (const l of lines) { if (!(l.hf > 0.02 && l.hf < 50)) l.hf = 1; if (!(l.wf > 0.05 && l.wf < 10)) l.wf = 1; }
-  while (lines.length && !lines[lines.length - 1].text) lines.pop();
+  // AutoCAD keeps empty paragraphs at the end of MTEXT: they take up space and move bottom- and middle-anchored text up
+  if (!keepTrailing) while (lines.length && !lines[lines.length - 1].text) lines.pop();
   return lines.map(l => ({ text: cleanSpecials(l.text), hf: l.hf, wf: l.wf }));
 }
 export function cleanSpecials(t) {
@@ -540,7 +541,7 @@ export function buildModel(db, opts = {}) {
         case 'TEXT': emitTextEnt(e, m, { ...ctx, li }, e); break;
         case 'ATTRIB': if (!(e.flags & 1)) emitTextEnt(e, m, { ...ctx, li }, e.text || {}); break;
         case 'MTEXT': {
-          const lines = parseMText(e.text, e.textHeight);
+          const lines = parseMText(e.text, e.textHeight, true);
           if (!lines.length || !lines.some(l => l.text.trim())) break;
           let rot = e.rotation || 0;
           if (e.direction && (e.direction.x || e.direction.y)) rot = Math.atan2(e.direction.y, e.direction.x);
@@ -659,7 +660,15 @@ export function buildModel(db, opts = {}) {
       case 'CIRCLE': info.push(['Center', P(e.center), 'pt'], ['Radius', e.radius, 'len'], ['Diameter', e.radius * 2, 'len'], ['Area', Math.PI * e.radius * e.radius, 'area']); break;
       case 'ARC': { let sw = e.endAngle - e.startAngle; while (sw <= 0) sw += Math.PI * 2; info.push(['Center', P(e.center), 'pt'], ['Radius', e.radius, 'len'], ['Start angle', e.startAngle, 'ang'], ['End angle', e.endAngle, 'ang'], ['Arc length', sw * e.radius, 'len']); break; }
       case 'TEXT': info.push(['Text', cleanSpecials(e.text), 's'], ['Height', e.textHeight, 'len'], ['Style', e.styleName || '', 's'], ['Justify', (['Left', 'Center', 'Right', 'Aligned', 'Middle', 'Fit'][e.halign || 0] || 'Left') + (e.valign ? ' · ' + ['Baseline', 'Bottom', 'Middle', 'Top'][e.valign] : ''), 's'], ['Width factor', e.xScale ?? 1, 'n']); break;
-      case 'MTEXT': info.push(['Text', parseMText(e.text).map(l => l.text).join('\n'), 's'], ['Height', e.textHeight, 'len'], ['Style', e.styleName || '', 's']); break;
+      case 'MTEXT': {
+        const ls = parseMText(e.text, e.textHeight, true);
+        info.push(['Text', ls.map(l => l.text).join('\n').trimEnd(), 's'], ['Height', e.textHeight, 'len'], ['Style', e.styleName || '', 's'],
+          ['Attachment', ['', 'Top left', 'Top center', 'Top right', 'Middle left', 'Middle center', 'Middle right', 'Bottom left', 'Bottom center', 'Bottom right'][e.attachmentPoint || 1] || String(e.attachmentPoint), 's'],
+          ['Lines', ls.length + (ls.length && !ls[ls.length - 1].text ? ' (ends with empty line)' : ''), 's'],
+          ['Box width', e.rectWidth || 0, 'len'], ['Position', P(e.insertionPoint), 'pt'],
+          ['Codes', String(e.text || '').slice(0, 300), 's']);
+        break;
+      }
       case 'INSERT': {
         info.push(['Block', e.name, 's'], ['Position', P(e.insertionPoint), 'pt'], ['Scale', `${+(e.xScale ?? 1).toFixed(4)} × ${+(e.yScale ?? 1).toFixed(4)}`, 's'], ['Rotation', e.rotation || 0, 'ang']);
         for (const a of e.attribs || []) info.push([a.tag || 'Attribute', cleanSpecials(a.text?.text ?? ''), 's', 'attr']);
