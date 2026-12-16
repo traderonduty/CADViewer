@@ -526,21 +526,40 @@ const TEXT_FONT = '100px "IBM Plex Sans Condensed", "Arial Narrow", sans-serif';
 const mctx = document.createElement('canvas').getContext('2d');
 function measureText(s) { return mctx.measureText(s).width; }
 
+// Chinese, Japanese and Korean characters: AutoCAD's big fonts draw each one in a square cell about one text height wide.
+const CJK = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/;
+const CJK_G = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/g;
+// Split into wrap units: whitespace runs, single CJK characters, and runs of other characters (words).
+const wrapUnits = (s) => s.match(/\s+|[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]|[^\s\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]+/g) || [];
 function layoutText(t) {
   // local frame: x right along text, y up; units = drawing units before wf
-  const K = (hf) => (t.h * hf / 0.7) / 100; // font scale so that cap height ≈ h
+  const K = (hf, str) => {
+    const base = (t.h * hf / 0.7) / 100; // font scale so that cap height ≈ h
+    const n = (str.match(CJK_G) || []).length;
+    if (!n) return base;
+    // shrink lines that are mostly CJK so each character is about one text height wide, as AutoCAD draws them
+    const share = n / Math.max(1, str.replace(/\s/g, '').length);
+    return base * (1 - 0.3 * share);
+  };
   let lines = [];
+  const fits = (str, k, wmax) => measureText(str) * k <= wmax;
   for (const l of t.lines) {
-    const hf = l.hf || 1, k = K(hf);
+    const hf = l.hf || 1, k = K(hf, l.text || '');
     const wmax = t.mw ? t.mw / (t.wf || 1) : 0;
-    if (wmax > 0 && l.text && measureText(l.text) * k > wmax * 1.02) {
-      const words = l.text.split(/(\s+)/); let cur = '';
-      for (const w of words) {
-        const nx = cur + w;
-        if (cur.trim() && measureText(nx.trimEnd()) * k > wmax) { lines.push({ s: cur.trimEnd(), hf, k }); cur = w.trimStart(); }
-        else cur = nx;
+    if (wmax > 0 && l.text && !fits(l.text, k, wmax * 1.02)) {
+      let cur = '';
+      for (let u of wrapUnits(l.text)) {
+        if (!cur.trim() && /^\s+$/.test(u) && lines.length && cur === '') continue;
+        const noStart = /^[，。、；：！？）」』】》〉,.;:!?)\]}%]$/.test(u); // punctuation that may not begin a line
+        if (cur.trim() && !noStart && !fits((cur + u).trimEnd(), k, wmax)) { lines.push({ s: cur.trimEnd(), hf, k }); cur = /^\s+$/.test(u) ? '' : u; }
+        else cur += u;
+        // a single word wider than the box: break it by character
+        while (!noStart && !fits(cur, k, wmax) && cur.length > 1) {
+          let i = cur.length - 1; while (i > 1 && !fits(cur.slice(0, i), k, wmax)) i--;
+          lines.push({ s: cur.slice(0, i), hf, k }); cur = cur.slice(i);
+        }
       }
-      lines.push({ s: cur.trimEnd(), hf, k });
+      if (cur.trim()) lines.push({ s: cur.trimEnd(), hf, k });
     } else lines.push({ s: l.text, hf, k });
   }
   let y = 0, maxW = 0;
