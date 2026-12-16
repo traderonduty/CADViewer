@@ -200,6 +200,11 @@ export function buildModel(db, opts = {}) {
   for (const b of db.tables?.BLOCK_RECORD?.entries || []) blockByHandle.set(b.handle, b);
 
   const blockCounts = new Map(); // name -> [{ent, bbox}]
+  // objects the viewer cannot draw, by kind, with where they are (for the "not drawn" report)
+  const skipped = new Map();
+  const QUIET = new Set(['VIEWPORT', 'ATTDEF', 'ATTRIB', 'SEQEND', 'VERTEX', 'XLINE', 'RAY', 'POINT']); // points are near-invisible dots in AutoCAD too
+  let curSpaceIdx = 0;
+  const skip = (kind, where) => { let r = skipped.get(kind); if (!r) skipped.set(kind, r = { n: 0, at: [] }); r.n++; if (where && r.at.length < 200) r.at.push([curSpaceIdx, where[0], where[1]]); };
 
   function resolveColor(e, ctx) {
     const ci = e.colorIndex;
@@ -535,7 +540,7 @@ export function buildModel(db, opts = {}) {
         case 'HATCH': {
           const mm = ocs(e, m, zOf(e.elevationPoint) || e.elevation || 0);
           const rings = hatchRings(e);
-          if (!rings.length) break;
+          if (!rings.length) { skip('Hatch or fill with an unreadable boundary', e.seedPoints?.[0] ? tp(mm, e.seedPoints[0].x, e.seedPoints[0].y) : null); break; }
           const solid = e.solidFill === 1 || /^SOLID$/i.test(e.patternName || '');
           if (solid) { emitFill(rings.map(r => tpts(mm, r)), plain(), 0); break; }
           const segs = hatchPatternSegs(e, rings, 20000);
@@ -608,7 +613,7 @@ export function buildModel(db, opts = {}) {
         }
         case 'INSERT': {
           const b = blocks.get(e.name);
-          if (!b || depth >= 16) break;
+          if (!b || depth >= 16) { if (!b) skip('Block reference to a missing block', tp(m, e.insertionPoint.x, e.insertionPoint.y)); break; }
           const bp = b.basePoint || { x: 0, y: 0 };
           let base = ocs(e, m, zOf(e.insertionPoint));
           const cols = Math.max(1, e.columnCount || 1), rows = Math.max(1, e.rowCount || 1);
@@ -631,7 +636,43 @@ export function buildModel(db, opts = {}) {
           }
           break;
         }
-        default: break; // POINT, VIEWPORT, 3DSOLID, WIPEOUT, ATTDEF…
+        case '3DFACE': {
+          const c = [e.corner1, e.corner2, e.corner3, e.corner4].filter(Boolean);
+          if (c.length < 3) break;
+          const inv = e.flag || 0;
+          for (let i = 0; i < c.length; i++) {
+            if (inv & (1 << i)) continue; // invisible edge
+            const a = tp(m, c[i].x, c[i].y), b = tp(m, c[(i + 1) % c.length].x, c[(i + 1) % c.length].y);
+            if (a[0] !== b[0] || a[1] !== b[1]) emitPoly([a[0], a[1], b[0], b[1]], false, style());
+          }
+          break;
+        }
+        case 'POLYLINE3D': {
+          let vs = (e.vertices || []).filter(v => !(v.flag & 16)); // skip spline control frame
+          if (vs.length < 2) break;
+          const pts = tpts(m, vs.flatMap(v => [v.x, v.y]));
+          if (e.flag & 1) pts.push(pts[0], pts[1]);
+          emitPoly(pts, false, style());
+          vs.forEach(v => { const q = tp(m, v.x, v.y); snap(q[0], q[1], 0, li); });
+          break;
+        }
+        case 'ACAD_TABLE': case 'TABLE': {
+          // a table's lines and text live in an anonymous block, placed like a block reference
+          const b = blockByHandle.get(e.blockRecordHandle) || blocks.get(e.name);
+          if (!b || depth >= 16) { skip('Table (contents missing)', e.startPoint ? tp(m, e.startPoint.x, e.startPoint.y) : null); break; }
+          const sp0 = e.startPoint || e.insertionPoint || { x: 0, y: 0 }, dv = e.directionVector || { x: 1, y: 0 };
+          let mm = mul(ocs(e, m), T(sp0.x, sp0.y)); mm = mul(mm, R(Math.atan2(dv.y || 0, dv.x || 1)));
+          for (const c of b.entities || []) emit(c, mm, sub, depth + 1);
+          break;
+        }
+        default: {
+          if (QUIET.has(e.type)) break;
+          const names = { IMAGE: 'Raster image', OLE2FRAME: 'Pasted (OLE) object', OLEFRAME: 'Pasted (OLE) object', WIPEOUT: 'Wipeout (masking)', ACAD_PROXY_ENTITY: 'Add-on software object (proxy)', '3DSOLID': '3D solid', REGION: 'Region', BODY: 'Body', SHAPE: 'Shape', ARCALIGNEDTEXT: 'Arc-aligned text', TOLERANCE: 'Tolerance symbol', POINT: 'Point', SECTION: 'Section plane', MESH: 'Mesh', POLYLINE_PFACE: 'Polyface mesh', POLYLINE_MESH: 'Polygon mesh' };
+          const kind = (names[e.type] || e.type) + (e.type === 'ACAD_PROXY_ENTITY' && e.originalDxfName ? ' · ' + e.originalDxfName : '');
+          const p0 = e.insertionPoint || e.position || e.leftUpPoint || e.startPoint || e.center || e.corner1 || (e.vertices && e.vertices[0]);
+          skip(kind, p0 && typeof p0.x === 'number' ? tp(m, p0.x, p0.y) : null);
+          break;
+        }
       }
     }
 
@@ -699,6 +740,7 @@ export function buildModel(db, opts = {}) {
   const msHandle = msBR?.handle;
   const modelEnts = db.entities.filter(e => !msHandle || e.ownerBlockRecordSoftId === msHandle);
   const spaces = [];
+  curSpaceIdx = 0;
   const model = flattenSpace(modelEnts);
   spaces.push({ name: 'Model', kind: 'model', ...model });
 
@@ -707,6 +749,7 @@ export function buildModel(db, opts = {}) {
   for (const L of layoutObjs) {
     const br = blockByHandle.get(L.paperSpaceTableId);
     const ents = br?.entities || [];
+    curSpaceIdx = spaces.length;
     const sp = flattenSpace(ents);
     const vps = sp.viewports.filter(v => v.viewportId !== 1 && v.status !== 0).map(v => ({
       cx: v.viewportCenter.x, cy: v.viewportCenter.y, w: v.width, h: v.height,
@@ -765,6 +808,7 @@ export function buildModel(db, opts = {}) {
   }
   // block instance bboxes → shift
   for (const b of out.blocks) for (const it of b.list) it.bb = [it.bb[0] - origin[0], it.bb[1] - origin[1], it.bb[2] - origin[0], it.bb[3] - origin[1]];
+  out.skipped = [...skipped.entries()].map(([kind, r]) => ({ kind, n: r.n, at: r.at.map(([si, x, y]) => si === 0 ? [si, x - origin[0], y - origin[1]] : [si, x, y]) })).sort((a, b) => b.n - a.n);
   out.meta.ms = Date.now() - t0;
   return out;
 }

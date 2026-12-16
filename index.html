@@ -211,6 +211,13 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
 .layouts button[aria-selected="true"] { color: var(--ink); border-top-color: var(--accent); background: var(--bg); }
 .status .grow { flex: 1; }
 .status span { white-space: nowrap; }
+.skipwrap { position: relative; display: flex; align-items: center; height: 100%; }
+.skipbtn { border: 1px solid var(--accent); background: var(--accent-soft); color: var(--ink); border-radius: 4px; font: 500 11px var(--f-label); padding: 2px 8px; white-space: nowrap; }
+.skippop { position: absolute; bottom: 30px; right: 0; width: min(380px, 90vw); max-height: 50vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); z-index: 40; font: 13px var(--f-ui); color: var(--ink); }
+.skippop p { margin: 0; padding: 10px 12px; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line); white-space: normal; }
+.skippop .sr { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.skippop .sr .k { flex: 1; min-width: 0; white-space: normal; }
+.skippop .sr .n { font: 12px var(--f-mono); color: var(--muted); }
 .unitsel { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .unitsel select { font: 12px var(--f-mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; height: 22px; padding: 0 4px; }
 
@@ -357,7 +364,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
         <p>Choose a DWG or DXF file, or drop one anywhere on this window. The file is read inside your browser and is never uploaded.</p>
         <button class="primary" id="startOpen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5h6l2 2h8v12z"/></svg>Open DWG or DXF</button>
         <ul><li>DWG from AutoCAD 2000 up to 2018 and later</li><li>ASCII DXF from any CAD program</li></ul>
-        <p class="note" id="appVer">Version 2026.12.16-5</p>
+        <p class="note" id="appVer">Version 2026.12.16-6</p>
       </div>
     </div>
     <div class="overlay" id="loading" hidden>
@@ -378,6 +385,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
   <footer class="status">
     <div class="layouts" id="layouts" role="tablist" aria-label="Layouts"></div>
     <span class="grow"></span>
+    <span class="skipwrap"><button class="skipbtn" id="skipBtn" hidden aria-expanded="false"></button><div class="skippop" id="skipPop" hidden></div></span>
     <span id="coords">x —  y —</span>
     <span id="scale" class="opt"></span>
     <label class="opt unitsel">Units <select id="unitSel" aria-label="Drawing units"><option value="4">mm</option><option value="5">cm</option><option value="6">m</option><option value="1">in</option><option value="2">ft</option><option value="0">unitless</option></select></label>
@@ -429,7 +437,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
 </div>
 
 <script type="module">
-import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.16-5';
+import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.16-6';
 
 const $ = (s) => document.querySelector(s);
 const cv = $('#cv'); let ctx = cv.getContext('2d');
@@ -522,7 +530,7 @@ function invalidate() { if (!dirty) { dirty = true; requestAnimationFrame(frame)
 function frame() { if (dirty) render(); }
 
 // ---------------- loading ----------------
-const worker = new Worker(new URL('./worker.js?v=2026.12.16-5', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=2026.12.16-6', import.meta.url), { type: 'module' });
 let loadT0 = 0, steps = [];
 function step(label) {
   const ul = $('#steps');
@@ -905,7 +913,7 @@ async function onModel(m) {
     unitOverride = null; let stored = null; try { stored = localStorage.getItem(unitKey()); } catch { }
     if (stored !== null) setUnits(+stored, false);
     else { const g = guessUnits(); setUnits(g, false); if (g !== null) setTimeout(() => toast(`This file is set to ${({ in: 'inches', ft: 'feet' })[UNIT[model.meta.units]?.n] || 'no units'}, but its sheet frames are paper sizes in millimetres, so units are set to mm. Change this at the bottom right.`), 2600); }
-    renderViews(); renderLayers(); renderRooms(); renderBlocks(); renderLayouts();
+    renderViews(); renderLayers(); renderRooms(); renderBlocks(); renderLayouts(); renderSkipped();
     $('#insp').hidden = true;
     resize(); fit(); updateHint(); updateMeasureCard();
     $('#loading').hidden = true; $('#exportBtn').disabled = false;
@@ -914,6 +922,27 @@ async function onModel(m) {
     if (model.meta.warningCount) console.warn('Skipped objects:', model.meta.warnings);
   } catch (e) { console.error(e); showError('The drawing was read but could not be displayed: ' + e.message); }
 }
+
+// ---- objects the viewer can't draw ----
+let skipCur = {};
+function renderSkipped() {
+  const list = model.skipped || [], total = list.reduce((a, r) => a + r.n, 0);
+  $('#skipBtn').hidden = !total; $('#skipPop').hidden = true; skipCur = {};
+  $('#skipBtn').textContent = `${fmtN(total)} object${total === 1 ? '' : 's'} not drawn`;
+  $('#skipPop').innerHTML = `<p>These objects are in the drawing but the viewer can't draw them, so they are missing on screen and in exports. AutoCAD shows them.</p>` +
+    list.map((r, i) => `<div class="sr"><span class="k">${esc(r.kind)}</span><span class="n">× ${fmtN(r.n)}</span>${r.at.length ? `<button class="sbtn" data-skip="${i}">Show</button>` : ''}</div>`).join('');
+}
+$('#skipBtn').onclick = (e) => { e.stopPropagation(); const p = $('#skipPop'); p.hidden = !p.hidden; $('#skipBtn').setAttribute('aria-expanded', !p.hidden); };
+$('#skipPop').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-skip]'); if (!b) return;
+  const r = model.skipped[+b.dataset.skip]; const i = skipCur[b.dataset.skip] = ((skipCur[b.dataset.skip] ?? -1) + 1) % r.at.length;
+  const [sIdx, x, y] = r.at[i]; setSpace(sIdx);
+  const sz = Math.max(...(spaceBox().slice(2).map((v, j) => v - spaceBox()[j]))) / 60;
+  zoomTo([x - sz, y - sz, x + sz, y + sz], 0); flash = { box: [x - sz / 4, y - sz / 4, x + sz / 4, y + sz / 4], until: performance.now() + 1600 };
+  b.textContent = `Show ${i + 1}/${r.at.length}`; invalidate();
+});
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.skipwrap')) $('#skipPop').hidden = true; });
 
 function renderLayouts() {
   $('#layouts').innerHTML = model.spaces.map((s, i) => `<button role="tab" aria-selected="${i === si}" data-s="${i}">${esc(s.name)}</button>`).join('');
