@@ -1,7 +1,7 @@
 // Parses a DWG/DXF file off the main thread and returns render-ready geometry.
 import { LibreDwg, Dwg_File_Type } from './lib/dist/libredwg-web.js';
-import { buildModel, transferList } from './dwg-model.js?v=2026.12.17-1';
-import { dxfToDb } from './dxf-adapter.js?v=2026.12.17-1';
+import { buildModel, transferList } from './dwg-model.js?v=2026.12.17-2';
+import { dxfToDb } from './dxf-adapter.js?v=2026.12.17-2';
 
 let lib = null;
 const say = (stage) => postMessage({ type: 'progress', stage });

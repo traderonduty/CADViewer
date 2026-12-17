@@ -394,7 +394,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
         <p>Choose a DWG or DXF file, or drop one anywhere on this window. The file is read inside your browser and is never uploaded.</p>
         <button class="primary" id="startOpen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5h6l2 2h8v12z"/></svg>Open DWG or DXF</button>
         <ul><li>DWG from AutoCAD 2000 up to 2018 and later</li><li>ASCII DXF from any CAD program</li></ul>
-        <p class="note" id="appVer">Version 2026.12.17-1</p>
+        <p class="note" id="appVer">Version 2026.12.17-2</p>
       </div>
     </div>
     <div class="overlay" id="loading" hidden>
@@ -482,7 +482,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
 </div>
 
 <script type="module">
-import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.17-1';
+import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.17-2';
 
 const $ = (s) => document.querySelector(s);
 const cv = $('#cv'); let ctx = cv.getContext('2d');
@@ -584,7 +584,7 @@ function invalidate() { if (!dirty) { dirty = true; requestAnimationFrame(frame)
 function frame() { if (dirty) render(); }
 
 // ---------------- loading ----------------
-const worker = new Worker(new URL('./worker.js?v=2026.12.17-1', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=2026.12.17-2', import.meta.url), { type: 'module' });
 let loadT0 = 0, steps = [];
 function step(label) {
   const ul = $('#steps');
@@ -1097,9 +1097,11 @@ function drawMini() {
   const B = spaceBox(), bw = B[2] - B[0], bh = B[3] - B[1];
   const vr = viewRect(), vw = vr[2] - vr[0], vh = vr[3] - vr[1];
   // only when zoomed in enough that the overview helps
-  const show = vw < bw * 0.7 || vh < bh * 0.7 || vr[0] > B[2] || vr[2] < B[0] || vr[1] > B[3] || vr[3] < B[1];
+  const hov = hiMarks && hiMarks.s === si;
+  // shown when zoomed in, and always while hovering something in a side panel (its marks appear here)
+  const show = hov || vw < bw * 0.7 || vh < bh * 0.7 || vr[0] > B[2] || vr[2] < B[0] || vr[1] > B[3] || vr[3] < B[1];
   if (!show || W < 500) { mini.hidden = true; return; }
-  const maxW = 220, maxH = 150; const k = Math.min(maxW / bw, maxH / bh);
+  const maxW = Math.min(320, W * 0.4), maxH = 150; const k = Math.min(maxW / bw, maxH / bh);
   const cw = Math.max(40, Math.round(bw * k)), ch = Math.max(30, Math.round(bh * k));
   if (mini.hidden) mini.hidden = false;
   const geoKey = si + ':' + cw + 'x' + ch;
@@ -1116,7 +1118,22 @@ function drawMini() {
   const acc = cssVar('--accent');
   c.fillStyle = 'rgba(240,165,58,.18)'; c.strokeStyle = acc; c.lineWidth = 1.5;
   const rx = clamp(X0, -2, cw + 2), ry = clamp(Y0, -2, ch + 2), rw = Math.max(3, clamp(X1, -2, cw + 2) - rx), rh = Math.max(3, clamp(Y1, -2, ch + 2) - ry);
-  c.fillRect(rx, ry, rw, rh); c.strokeRect(rx, ry, rw, rh);
+  const all = vr[0] <= B[0] && vr[1] <= B[1] && vr[2] >= B[2] && vr[3] >= B[3];
+  if (!all) { c.fillRect(rx, ry, rw, rh); c.strokeRect(rx, ry, rw, rh); } // the current view (skipped when it holds everything)
+  if (hov) { // hover marks: tinted boxes, or rings for things too small to see at this size
+    for (const bb of hiMarks.b) {
+      const x0 = (bb[0] - B[0]) * k, x1 = (bb[2] - B[0]) * k, y0 = (B[3] - bb[3]) * k, y1 = (B[3] - bb[1]) * k;
+      if (x1 < -6 || x0 > cw + 6 || y1 < -6 || y0 > ch + 6) continue;
+      if (hiMarks.dash) { c.setLineDash([4, 3]); c.strokeStyle = acc; c.lineWidth = 1.5; c.strokeRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4); c.setLineDash([]); continue; }
+      if (x1 - x0 < 6 && y1 - y0 < 6) {
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        c.beginPath(); c.arc(cx, cy, 5, 0, Math.PI * 2); c.fillStyle = 'rgba(240,165,58,.35)'; c.fill(); c.strokeStyle = acc; c.lineWidth = 1.5; c.stroke();
+      } else {
+        c.fillStyle = 'rgba(240,165,58,.3)'; c.fillRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+        c.strokeStyle = acc; c.lineWidth = 1.5; c.strokeRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+      }
+    }
+  }
 }
 function buildMini() {
   miniT = null; if (!model || !miniGeo) return;
@@ -1389,7 +1406,7 @@ function drawOverlays() {
   // measurements (screen space)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (simMarks && simMarks.s === si) drawHiMarks(simMarks, acc);
-  if (hiMarks && hiMarks.s === si) drawHiMarks(hiMarks, acc);
+  // hover marks (from the side panels) are shown on the overview map only, not on the drawing
   if (exportPick && pickRect) {
     const [X0, Y0, X1, Y1] = pickRect; ctx.fillStyle = 'rgba(240,165,58,.12)'; ctx.fillRect(Math.min(X0, X1), Math.min(Y0, Y1), Math.abs(X1 - X0), Math.abs(Y1 - Y0));
     ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.strokeRect(Math.min(X0, X1), Math.min(Y0, Y1), Math.abs(X1 - X0), Math.abs(Y1 - Y0)); ctx.setLineDash([]);
