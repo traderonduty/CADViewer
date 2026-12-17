@@ -277,6 +277,27 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
   .mcard { width: 260px; }
 }
 @media (max-width: 520px) { .brand span { display: none; } .tools .sep { display: none; } .tbtn { min-width: 32px; padding: 0 6px; } .primary .lbl { display: none; } .primary { padding: 0 9px; } }
+/* hover / mark helpers */
+.layer.cur { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.lnk { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; }
+.simchip { display: flex; align-items: center; gap: 8px; font: 12px var(--f-label); background: var(--panel); color: var(--ink); border: 1px solid var(--accent); border-radius: 6px; padding: 4px 4px 4px 10px; box-shadow: var(--shadow); }
+.simchip b { font-weight: 600; }
+.mcard .tot { padding: 6px 12px; font: 12px var(--f-mono); color: var(--muted); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+.mcard .tot b { color: var(--ink); font-weight: 500; }
+.mcard li { cursor: pointer; }
+.mcard li:hover { background: var(--panel-2); }
+/* minimap */
+.mini { position: absolute; right: 12px; bottom: 12px; border: 1px solid rgba(255,255,255,.22); border-radius: 6px; box-shadow: var(--shadow); cursor: pointer; touch-action: none; background: var(--sheet-dark-2); }
+.stage.paper .mini { border-color: rgba(0,0,0,.2); background: var(--sheet-paper-2); }
+@media (max-width: 700px) { .mini { display: none; } }
+/* shortcut help */
+.mbox.keys { width: min(520px, 100%); }
+.keysbody { padding: 8px 16px 16px; overflow: auto; }
+.keysbody h4 { margin: 12px 0 4px; font: 600 11px var(--f-label); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+.keysbody dl { display: grid; grid-template-columns: 170px 1fr; gap: 4px 12px; margin: 0; }
+.keysbody dt { text-align: right; }
+.keysbody dd { margin: 0; }
+.keysbody kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; font: 500 12px var(--f-mono); background: var(--panel-2); text-align: center; }
 </style>
 </head>
 <body>
@@ -353,10 +374,13 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
         <header><span id="mTitle">Distance</span><button class="ibtn x" id="mClose" aria-label="Close measuring"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
         <div class="live"><span class="v" id="mVal">—</span><span class="s" id="mSub"></span><span class="how" id="mHow"></span></div>
         <ul id="mList"></ul>
-        <div class="foot"><label><input type="checkbox" id="snapOn" checked> Snap to points</label><button class="sbtn" id="mClear" style="margin-left:auto">Clear</button></div>
+        <div class="tot" id="mTot" hidden></div>
+        <div class="foot"><label><input type="checkbox" id="snapOn" checked> Snap to points</label><button class="sbtn" id="mCopy" style="margin-left:auto">Copy</button><button class="sbtn" id="mClear">Clear</button></div>
       </div>
+      <div class="simchip" id="simChip" hidden><span id="simTxt"></span><button class="ibtn" id="simClear" aria-label="Clear marks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <div class="hint" id="hint">Drag to pan · Scroll or pinch to zoom · Click a line to inspect it</div>
     </div>
+    <canvas class="mini" id="mini" hidden aria-label="Overview map. Click to move there."></canvas>
     <div class="drop" id="drop" hidden>Drop a DWG or DXF file to open it</div>
     <div class="overlay" id="start">
       <div class="loadcard startcard">
@@ -364,7 +388,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
         <p>Choose a DWG or DXF file, or drop one anywhere on this window. The file is read inside your browser and is never uploaded.</p>
         <button class="primary" id="startOpen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5h6l2 2h8v12z"/></svg>Open DWG or DXF</button>
         <ul><li>DWG from AutoCAD 2000 up to 2018 and later</li><li>ASCII DXF from any CAD program</li></ul>
-        <p class="note" id="appVer">Version 2026.12.16-6</p>
+        <p class="note" id="appVer">Version 2026.12.16-9</p>
       </div>
     </div>
     <div class="overlay" id="loading" hidden>
@@ -390,6 +414,22 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
     <span id="scale" class="opt"></span>
     <label class="opt unitsel">Units <select id="unitSel" aria-label="Drawing units"><option value="4">mm</option><option value="5">cm</option><option value="6">m</option><option value="1">in</option><option value="2">ft</option><option value="0">unitless</option></select></label>
   </footer>
+</div>
+
+<div class="modal" id="keysDlg" hidden role="dialog" aria-modal="true" aria-labelledby="keysTitle">
+  <div class="mbox keys">
+    <header><h2 id="keysTitle">Keyboard shortcuts</h2><button class="ibtn" id="keysClose" style="margin-left:auto" aria-label="Close shortcuts"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="keysbody">
+      <h4>View</h4>
+      <dl><dt><kbd>F</kbd></dt><dd>Zoom to fit the whole drawing</dd><dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom in and out</dd><dt>Scroll</dt><dd>Zoom at the cursor</dd><dt>Drag</dt><dd>Pan</dd><dt>Double-click</dt><dd>Zoom in at that spot</dd></dl>
+      <h4>Tools</h4>
+      <dl><dt><kbd>V</kbd></dt><dd>Select and inspect</dd><dt><kbd>D</kbd></dt><dd>Measure distance</dd><dt><kbd>A</kbd></dt><dd>Measure area</dd><dt><kbd>G</kbd></dt><dd>Measure angle</dd><dt><kbd>Enter</kbd></dt><dd>Finish the measurement</dd><dt><kbd>Backspace</kbd></dt><dd>Remove the last point</dd><dt><kbd>Shift</kbd></dt><dd>Hold to place a point without snapping</dd></dl>
+      <h4>Find and export</h4>
+      <dl><dt><kbd>/</kbd></dt><dd>Search text and blocks</dd><dt><kbd>Enter</kbd> <kbd>Shift</kbd>+<kbd>Enter</kbd></dt><dd>Next and previous search match</dd><dt><kbd>E</kbd></dt><dd>Export PDF or image</dd><dt><kbd>Esc</kbd></dt><dd>Cancel, clear the selection and marks</dd><dt><kbd>?</kbd></dt><dd>Show this list</dd></dl>
+      <h4>Panels</h4>
+      <dl><dt>Hover</dt><dd>A layer, sheet, room, block or search result shows where it is</dd><dt>Double-click</dt><dd>A layer zooms to everything on it</dd></dl>
+    </div>
+  </div>
 </div>
 
 <div class="modal" id="exportDlg" hidden role="dialog" aria-modal="true" aria-labelledby="exTitle">
@@ -437,7 +477,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
 </div>
 
 <script type="module">
-import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.16-6';
+import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.16-9';
 
 const $ = (s) => document.querySelector(s);
 const cv = $('#cv'); let ctx = cv.getContext('2d');
@@ -460,6 +500,10 @@ try { bg = localStorage.getItem('ark-bg') || 'dark'; } catch { }
 let sel = -1, hover = -1;
 let searchHits = [], searchCur = -1;
 let blockHi = null;        // {b, i}
+let hiMarks = null;        // model-space boxes marked while hovering a room or block in the side panel
+let simMarks = null;       // {s, b}: objects marked with “Mark all” in the inspector
+let selLayer = -1;         // layer of the selected object, highlighted in the Layers tab
+let hiLayer = -1;          // layer hovered in the Layers tab (screen only, never in exports)
 let flash = null;          // {box, until}
 let curView = -1, curRoom = -1;
 const measures = [];       // finished
@@ -484,7 +528,12 @@ $('#unitSel').addEventListener('change', (e) => { setUnits(+e.target.value, true
 // Files often say "inches" while being drawn in millimetres. If every sheet frame is an ISO paper size at a standard scale in mm, use mm.
 function guessUnits() {
   const u = model.meta.units; if (u === 4 || u === 5 || u === 6 || !sheets.length) return null;
-  const ok = sheets.filter(sh => { const L = Math.max(sh.box[2] - sh.box[0], sh.box[3] - sh.box[1]); return Object.values(PAPER).some(([pl]) => NICE.some(n => Math.abs(L / (pl * n) - 1) < 0.006)); });
+  const ok = sheets.filter(sh => {
+    const L = Math.max(sh.box[2] - sh.box[0], sh.box[3] - sh.box[1]), S = Math.min(sh.box[2] - sh.box[0], sh.box[3] - sh.box[1]);
+    if (Object.values(PAPER).some(([pl]) => NICE.some(n => Math.abs(L / (pl * n) - 1) < 0.006))) return true;
+    // ISO A-series proportion (√2) is a metric paper format; at hundreds of units wide it cannot be an inch sheet at full size
+    return L > 100 && Math.abs(L / S / Math.SQRT2 - 1) < 0.005;
+  });
   return ok.length === sheets.length ? 4 : null;
 }
 function fmtLen(v) {
@@ -530,7 +579,7 @@ function invalidate() { if (!dirty) { dirty = true; requestAnimationFrame(frame)
 function frame() { if (dirty) render(); }
 
 // ---------------- loading ----------------
-const worker = new Worker(new URL('./worker.js?v=2026.12.16-6', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=2026.12.16-9', import.meta.url), { type: 'module' });
 let loadT0 = 0, steps = [];
 function step(label) {
   const ul = $('#steps');
@@ -780,6 +829,7 @@ $('#viewList').addEventListener('click', (e) => {
   setSpace(0); zoomTo(v.box, 0.06); renderViews(); closeSheetOnMobile();
 });
 $('#viewFilter').addEventListener('input', renderViews);
+hoverList($('#viewList'), '[data-sheet], button[data-view]', (r) => r.dataset.sheet ? [sheets[+r.dataset.sheet].box] : r.dataset.view ? [analysis.views[+r.dataset.view].box] : null);
 $('#viewList').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-sheet]')) { e.preventDefault(); e.target.click(); } });
 
 // layers
@@ -798,7 +848,7 @@ function renderLayers() {
     if (q && !L.name.toLowerCase().includes(q) && !tr.includes(q)) return;
     const g = layerGroupName(L.name); (rows[g] ||= []).push([L, i, tr]);
   });
-  const row = ([L, i, tr]) => `<div class="layer${layerOn[i] ? '' : ' off'}" data-l="${i}"><button class="eye" data-eye="${i}" aria-label="${layerOn[i] ? 'Hide' : 'Show'} layer ${esc(L.name)}" aria-pressed="${layerOn[i]}">${layerOn[i] ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>' : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/></svg>'}</button><span class="sw" style="background:${colorFor(L.color)}"></span><span class="nm" title="${esc(L.name)}">${esc(L.name)}${tr ? `<small>${esc(tr)}</small>` : ''}</span><span class="cnt">${L.count ? fmtN(L.count) : ''}</span><button class="solo" data-solo="${i}" title="Show only this layer">Only</button></div>`;
+  const row = ([L, i, tr]) => `<div class="layer${layerOn[i] ? '' : ' off'}${i === selLayer ? ' cur' : ''}" data-l="${i}" title="Click to show or hide · Double-click to zoom to this layer"><button class="eye" data-eye="${i}" aria-label="${layerOn[i] ? 'Hide' : 'Show'} layer ${esc(L.name)}" aria-pressed="${layerOn[i]}">${layerOn[i] ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>' : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/></svg>'}</button><span class="sw" style="background:${colorFor(L.color)}"></span><span class="nm" title="${esc(L.name)}">${esc(L.name)}${tr ? `<small>${esc(tr)}</small>` : ''}</span><span class="cnt">${L.count ? fmtN(L.count) : ''}</span><button class="solo" data-solo="${i}" title="Show only this layer">Only</button></div>`;
   let html = (rows[''] || []).map(row).join('');
   for (const g of Object.keys(rows)) {
     if (!g) continue;
@@ -817,9 +867,56 @@ $('#layerList').addEventListener('click', (e) => {
   if (b?.dataset.solo !== undefined) { layerOn = layerOn.map((_, i) => i === +b.dataset.solo); afterLayers(); return; }
   if (b?.dataset.g) { layerGroupsOpen[b.dataset.g] = b.getAttribute('aria-expanded') !== 'true'; renderLayers(); return; }
   if (b?.dataset.gall) { const g = b.dataset.gall; model.layers.forEach((L, i) => { if (layerGroupName(L.name) === g) layerOn[i] = b.dataset.v === '1'; }); afterLayers(); return; }
-  if (row) { const i = +row.dataset.l; layerOn[i] = !layerOn[i]; afterLayers(); }
+  if (row) {
+    const i = +row.dataset.l, now = performance.now();
+    // a second click on the same row soon after is a double-click: undo the first toggle and zoom to the layer
+    // (the list re-renders after each click, so the browser's own dblclick event does not fire reliably)
+    if (lastLayerClick.i === i && now - lastLayerClick.t < 400) { lastLayerClick = { i: -1, t: 0 }; zoomToLayer(i); return; } // zooming also switches the layer on
+    lastLayerClick = { i, t: now };
+    layerOn[i] = !layerOn[i]; afterLayers();
+  }
 });
-function afterLayers() { renderLayers(); saveLayers(); invalidate(); if (sel >= 0) showInspector(sel); }
+let lastLayerClick = { i: -1, t: 0 };
+function setHiLayer(i) { if (i === hiLayer) return; hiLayer = i; hiMarks = i >= 0 ? layerMarks(i) : null; invalidate(); }
+// Boxes of the objects on each layer in the current space (cached per space).
+function layerBoxes(i) {
+  const P = prepareSpace(si);
+  if (!P.lb) { P.lb = new Map(); const idx = new Map(model.layers.map((L, j) => [L.name, j])); for (const e of P.sp.ents) { if (!e.b) continue; const j = idx.get(e.l); if (j === undefined) continue; let a = P.lb.get(j); if (!a) P.lb.set(j, a = []); a.push(e.b); } }
+  return P.lb.get(i) || [];
+}
+// The extent of a layer, ignoring stray objects far outside the drawing when some are inside it.
+function layerExtent(i) {
+  let bs = layerBoxes(i); if (!bs.length) return null;
+  const F = model.spaces[si].kind === 'model' ? model.spaces[si].fit : null;
+  if (F) { const ins = bs.filter(b => inter(b, F)); if (ins.length) bs = ins; }
+  const x = [Infinity, Infinity, -Infinity, -Infinity]; for (const b of bs) { x[0] = Math.min(x[0], b[0]); x[1] = Math.min(x[1], b[1]); x[2] = Math.max(x[2], b[2]); x[3] = Math.max(x[3], b[3]); }
+  return x;
+}
+function layerMarks(i) {
+  const bs = layerBoxes(i); if (!bs.length) return null;
+  return bs.length <= 40 ? { s: si, b: bs } : { s: si, b: [layerExtent(i)], dash: true };
+}
+function zoomToLayer(i) {
+  const x = layerExtent(i);
+  layerOn[i] = true; afterLayers();
+  if (!x) { toast('Nothing on this layer in this view.'); return; }
+  const p = Math.max(x[2] - x[0], x[3] - x[1]) * 0.08 + 1; zoomTo(padBox(x, p), 0);
+}
+// Show a layer's row in the Layers tab (opening its group and clearing a filter that hides it).
+function revealLayer(i, switchTab) {
+  if (switchTab) document.querySelector('.tabs button[data-tab="layers"]').click();
+  const L = model.layers[i]; const q = $('#layerFilter').value.trim().toLowerCase();
+  if (q && !L.name.toLowerCase().includes(q)) $('#layerFilter').value = '';
+  const g = layerGroupName(L.name); if (g) layerGroupsOpen[g] = true;
+  if (usedOnly && !L.count) { usedOnly = false; $('#layUsed').classList.remove('on'); }
+  selLayer = i; renderLayers();
+  document.querySelector(`#layerList .layer[data-l="${i}"]`)?.scrollIntoView({ block: switchTab ? 'center' : 'nearest' });
+}
+$('#layerList').addEventListener('pointerover', (e) => { if (e.pointerType === 'touch') return; const r = e.target.closest('.layer'); setHiLayer(r ? +r.dataset.l : -1); });
+$('#layerList').addEventListener('pointerleave', () => setHiLayer(-1));
+$('#layerList').addEventListener('focusin', (e) => { const r = e.target.closest('.layer'); setHiLayer(r ? +r.dataset.l : -1); });
+$('#layerList').addEventListener('focusout', (e) => { if (!$('#layerList').contains(e.relatedTarget)) setHiLayer(-1); });
+function afterLayers() { renderLayers(); saveLayers(); miniDirty = true; invalidate(); if (sel >= 0) showInspector(sel); }
 $('#layerFilter').addEventListener('input', renderLayers);
 $('#layAll').onclick = () => { layerOn = layerOn.map(() => true); afterLayers(); };
 $('#layNone').onclick = () => { layerOn = layerOn.map(() => false); afterLayers(); };
@@ -858,6 +955,16 @@ $('#roomList').addEventListener('click', (e) => {
   const t = model.spaces[0].texts[r.ti]; setSpace(0); zoomTo(padBox(t.bb, Math.max(t.bb[2] - t.bb[0], t.bb[3] - t.bb[1]) * 1.2 + t.h * 25), 0); flash = { box: t.bb, until: performance.now() + 1600 }; renderRooms(); closeSheetOnMobile(); invalidate();
 });
 $('#roomView').addEventListener('change', renderRooms);
+// hover a room or block row to mark where it is on the drawing
+function hoverList(el, sel, boxes) {
+  const set = (r) => { let m = r ? boxes(r) : null; if (Array.isArray(m)) m = m.length ? { s: 0, b: m } : null; if (!m && !hiMarks) return; hiMarks = m; invalidate(); };
+  let last = null;
+  el.addEventListener('pointerover', (e) => { if (e.pointerType === 'touch') return; const r = e.target.closest(sel); if (r === last) return; last = r; set(r); });
+  el.addEventListener('pointerleave', () => { last = null; set(null); });
+  el.addEventListener('focusin', (e) => { last = e.target.closest(sel); set(last); });
+  el.addEventListener('focusout', (e) => { if (!el.contains(e.relatedTarget)) { last = null; set(null); } });
+}
+hoverList($('#roomList'), 'tr[data-r]', (r) => { const t = model.spaces[0].texts[analysis.rooms[+r.dataset.r].ti]; return t ? [t.bb] : null; });
 $('#copyCsv').addEventListener('click', () => {
   const rs = roomRows();
   const q = (s) => /[",\n]/.test(s) ? '"' + String(s).replace(/"/g, '""') + '"' : s;
@@ -885,6 +992,7 @@ $('#blockList').addEventListener('click', (e) => {
   setSpace(0); zoomTo(padBox(it.bb, Math.max(it.bb[2] - it.bb[0], it.bb[3] - it.bb[1]) * 2.5 + 1), 0); renderBlocks(); invalidate();
 });
 $('#blockFilter').addEventListener('input', renderBlocks);
+hoverList($('#blockList'), 'button[data-b]', (r) => model.blocks[+r.dataset.b].list.map(it => it.bb));
 
 // tabs
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
@@ -898,7 +1006,7 @@ function closeSheetOnMobile() { if (matchMedia('(max-width: 860px)').matches) $(
 // ---------------- onModel ----------------
 async function onModel(m) {
   try {
-    model = m; exportBox = null; prepared.length = 0; views = []; sel = -1; hover = -1; searchHits = []; blockHi = null; curView = -1; curRoom = -1; measures.length = 0; mcur = null;
+    model = m; exportBox = null; prepared.length = 0; views = []; sel = -1; hover = -1; searchHits = []; blockHi = null; hiLayer = -1; hiMarks = null; simMarks = null; $('#simChip').hidden = true; selLayer = -1; miniDirty = true; miniImg = null; viewReady = false; curView = -1; curRoom = -1; measures.length = 0; mcur = null;
     try { await Promise.race([document.fonts.load(TEXT_FONT), new Promise(r => setTimeout(r, 2500))]); } catch { }
     mctx.font = TEXT_FONT;
     layerOn = model.layers.map(L => L.on && !L.frozen);
@@ -912,13 +1020,13 @@ async function onModel(m) {
     $('#nViews').textContent = analysis.views.length; $('#nRooms').textContent = analysis.rooms.length; $('#nBlocks').textContent = model.blocks.length;
     unitOverride = null; let stored = null; try { stored = localStorage.getItem(unitKey()); } catch { }
     if (stored !== null) setUnits(+stored, false);
-    else { const g = guessUnits(); setUnits(g, false); if (g !== null) setTimeout(() => toast(`This file is set to ${({ in: 'inches', ft: 'feet' })[UNIT[model.meta.units]?.n] || 'no units'}, but its sheet frames are paper sizes in millimetres, so units are set to mm. Change this at the bottom right.`), 2600); }
+    else { const g = guessUnits(); setUnits(g, false); if (g !== null) setTimeout(() => toast(`This file is set to ${({ in: 'inches', ft: 'feet' })[UNIT[model.meta.units]?.n] || 'no units'}, but its sheet frames are metric (ISO) paper sizes, so units are set to mm. Change this at the bottom right.`), 2600); }
     renderViews(); renderLayers(); renderRooms(); renderBlocks(); renderLayouts(); renderSkipped();
     $('#insp').hidden = true;
-    resize(); fit(); updateHint(); updateMeasureCard();
+    resize(); fit(); const back = restoreView(); updateHint(); updateMeasureCard();
     $('#loading').hidden = true; $('#exportBtn').disabled = false;
     const ms = performance.now() - loadT0;
-    toast(`Opened in ${fmtN(ms / 1000, 1)} s · ${fmtN(model.spaces[0].ents.length)} objects · ${model.layers.length} layers`);
+    toast(`Opened in ${fmtN(ms / 1000, 1)} s · ${fmtN(model.spaces[0].ents.length)} objects · ${model.layers.length} layers` + (back ? ' · Back where you left off, press F to see it all' : ''));
     if (model.meta.warningCount) console.warn('Skipped objects:', model.meta.warnings);
   } catch (e) { console.error(e); showError('The drawing was read but could not be displayed: ' + e.message); }
 }
@@ -930,7 +1038,7 @@ function renderSkipped() {
   $('#skipBtn').hidden = !total; $('#skipPop').hidden = true; skipCur = {};
   $('#skipBtn').textContent = `${fmtN(total)} object${total === 1 ? '' : 's'} not drawn`;
   $('#skipPop').innerHTML = `<p>These objects are in the drawing but the viewer can't draw them, so they are missing on screen and in exports. AutoCAD shows them.</p>` +
-    list.map((r, i) => `<div class="sr"><span class="k">${esc(r.kind)}</span><span class="n">× ${fmtN(r.n)}</span>${r.at.length ? `<button class="sbtn" data-skip="${i}">Show</button>` : ''}</div>`).join('');
+    list.map((r, i) => `<div class="sr" data-sr="${i}"><span class="k">${esc(r.kind)}</span><span class="n">× ${fmtN(r.n)}</span>${r.at.length ? `<button class="sbtn" data-skip="${i}">Show</button>` : ''}</div>`).join('');
 }
 $('#skipBtn').onclick = (e) => { e.stopPropagation(); const p = $('#skipPop'); p.hidden = !p.hidden; $('#skipBtn').setAttribute('aria-expanded', !p.hidden); };
 $('#skipPop').addEventListener('click', (e) => {
@@ -943,6 +1051,7 @@ $('#skipPop').addEventListener('click', (e) => {
   b.textContent = `Show ${i + 1}/${r.at.length}`; invalidate();
 });
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.skipwrap')) $('#skipPop').hidden = true; });
+hoverList($('#skipPop'), '.sr', (r) => { const at = model.skipped[+r.dataset.sr].at.filter(a => a[0] === si); return at.length ? { s: si, b: at.map(([, x, y]) => [x, y, x, y]) } : null; });
 
 function renderLayouts() {
   $('#layouts').innerHTML = model.spaces.map((s, i) => `<button role="tab" aria-selected="${i === si}" data-s="${i}">${esc(s.name)}</button>`).join('');
@@ -950,6 +1059,7 @@ function renderLayouts() {
 $('#layouts').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setSpace(+b.dataset.s); });
 function setSpace(i) {
   if (i === si) return;
+  miniDirty = true; if (hiMarks) hiMarks = null;
   views[si] = { ...view }; si = i; prepareSpace(i);
   sel = -1; hover = -1; $('#insp').hidden = true;
   stage.classList.toggle('paper-space', model.spaces[i].kind === 'paper');
@@ -957,6 +1067,73 @@ function setSpace(i) {
   if (views[i]) view = { ...views[i] }; else fit();
   updateHint(); invalidate();
 }
+
+// ---------------- remember the view per file ----------------
+const viewKey = () => 'ark-view:' + model.meta.fileName + ':' + model.spaces[0].ents.length;
+let viewReady = false;
+function saveView() {
+  if (!model || !viewReady) return; clearTimeout(saveView.t);
+  saveView.t = setTimeout(() => { try { localStorage.setItem(viewKey(), JSON.stringify({ si, cx: view.cx, cy: view.cy, s: view.s, tab: document.querySelector('.tabs button[aria-selected="true"]')?.dataset.tab })); } catch { } }, 500);
+}
+function restoreView() {
+  viewReady = true; let v = null; try { v = JSON.parse(localStorage.getItem(viewKey()) || 'null'); } catch { }
+  if (!v || !(v.s > 0) || !isFinite(v.cx) || !isFinite(v.cy)) return false;
+  if (v.si > 0 && v.si < model.spaces.length) setSpace(v.si);
+  view = { cx: v.cx, cy: v.cy, s: v.s }; updateScale();
+  if (v.tab && v.tab !== 'drawings') document.querySelector(`.tabs button[data-tab="${v.tab}"]`)?.click();
+  invalidate(); return true;
+}
+
+// ---------------- overview map ----------------
+let miniDirty = true, miniImg = null, miniT = null, miniGeo = null;
+const mini = $('#mini'), miniCtx = mini.getContext('2d');
+function drawMini() {
+  if (!model) { mini.hidden = true; return; }
+  const B = spaceBox(), bw = B[2] - B[0], bh = B[3] - B[1];
+  const vr = viewRect(), vw = vr[2] - vr[0], vh = vr[3] - vr[1];
+  // only when zoomed in enough that the overview helps
+  const show = vw < bw * 0.7 || vh < bh * 0.7 || vr[0] > B[2] || vr[2] < B[0] || vr[1] > B[3] || vr[3] < B[1];
+  if (!show || W < 500) { mini.hidden = true; return; }
+  const maxW = 220, maxH = 150; const k = Math.min(maxW / bw, maxH / bh);
+  const cw = Math.max(40, Math.round(bw * k)), ch = Math.max(30, Math.round(bh * k));
+  if (mini.hidden) mini.hidden = false;
+  const geoKey = si + ':' + cw + 'x' + ch;
+  if (!miniGeo || miniGeo.key !== geoKey) miniDirty = true;
+  miniGeo = { B, k, cw, ch, key: geoKey };
+  if (mini.style.width !== cw + 'px') { mini.style.width = cw + 'px'; mini.style.height = ch + 'px'; }
+  if (miniDirty && !miniT) miniT = setTimeout(buildMini, miniImg ? 250 : 0);
+  const md = Math.min(window.devicePixelRatio || 1, 2);
+  if (mini.width !== Math.round(cw * md) || mini.height !== Math.round(ch * md)) { mini.width = Math.round(cw * md); mini.height = Math.round(ch * md); }
+  const c = miniCtx; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, mini.width, mini.height);
+  if (miniImg) c.drawImage(miniImg, 0, 0, mini.width, mini.height);
+  c.setTransform(md, 0, 0, md, 0, 0);
+  const X0 = (vr[0] - B[0]) * k, X1 = (vr[2] - B[0]) * k, Y0 = (B[3] - vr[3]) * k, Y1 = (B[3] - vr[1]) * k;
+  const acc = cssVar('--accent');
+  c.fillStyle = 'rgba(240,165,58,.18)'; c.strokeStyle = acc; c.lineWidth = 1.5;
+  const rx = clamp(X0, -2, cw + 2), ry = clamp(Y0, -2, ch + 2), rw = Math.max(3, clamp(X1, -2, cw + 2) - rx), rh = Math.max(3, clamp(Y1, -2, ch + 2) - ry);
+  c.fillRect(rx, ry, rw, rh); c.strokeRect(rx, ry, rw, rh);
+}
+function buildMini() {
+  miniT = null; if (!model || !miniGeo) return;
+  const { B, k, cw, ch } = miniGeo; const md = Math.min(window.devicePixelRatio || 1, 2);
+  const off = document.createElement('canvas'); off.width = Math.round(cw * md); off.height = Math.round(ch * md);
+  const save = ctx, saveDpr = dpr, saveHi = hiLayer; ctx = off.getContext('2d'); dpr = md * 0.6; hiLayer = -1;
+  try {
+    const s = k * md; const M = [s, 0, 0, -s, -B[0] * s, B[3] * s];
+    ctx.fillStyle = bg === 'dark' ? cssVar('--sheet-dark') : cssVar('--sheet-paper'); ctx.fillRect(0, 0, off.width, off.height);
+    if (model.spaces[si].kind === 'paper') drawPaper(si, M, s, B, false, true); else drawSpace(si, M, s, B, false, true);
+  } catch (e) { console.warn('overview', e); }
+  ctx = save; dpr = saveDpr; hiLayer = saveHi; miniImg = off; miniDirty = false; invalidate();
+}
+function miniGo(e) {
+  if (!miniGeo) return; const r = mini.getBoundingClientRect(); const { B, k } = miniGeo;
+  view.cx = B[0] + (e.clientX - r.left) / k; view.cy = B[3] - (e.clientY - r.top) / k; bump(); updateScale();
+}
+let miniDrag = false;
+mini.addEventListener('pointerdown', (e) => { miniDrag = true; mini.setPointerCapture(e.pointerId); miniGo(e); });
+mini.addEventListener('pointermove', (e) => { if (miniDrag) miniGo(e); });
+mini.addEventListener('pointerup', () => { miniDrag = false; });
+mini.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(W / 2, H / 2, Math.exp(-e.deltaY * 0.0018)); }, { passive: false });
 
 // ---------------- view control ----------------
 function spaceBox() {
@@ -1020,6 +1197,7 @@ function render() {
   }
   drawOverlays();
   lastFrame = performance.now() - t0;
+  drawMini(); saveView();
   if (quick) { clearTimeout(render.t); render.t = setTimeout(invalidate, 200); }
 }
 const ap = (M, x, y) => [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]];
@@ -1066,17 +1244,20 @@ function fillPath(sp, f) {
   }
   return p;
 }
+// Layer hover highlight: the hovered layer is shown (even if hidden) at full strength, everything else is faded.
+const layVis = (l) => layerOn[l] || (l === hiLayer && !RO);
+const layA = (l) => (hiLayer < 0 || RO || l === hiLayer) ? 1 : 0.12;
 function drawSpace(i, M, sDev, vr, quick, isModel) {
   const P = prepareSpace(i), sp = P.sp, styles = model.styles;
   const minPx = quick ? 2.5 : 0.55;
   ctx.setTransform(M[0], M[1], M[2], M[3], M[4], M[5]);
   // fills first (draw order approximation: fills under linework)
   for (const f of P.fills) {
-    const st = styles[f.style]; if (!layerOn[st.layer]) continue;
+    const st = styles[f.style]; if (!layVis(st.layer)) continue;
     if (!inter(f.bb, vr)) continue;
     if (Math.max(f.bb[2] - f.bb[0], f.bb[3] - f.bb[1]) * sDev < minPx) continue;
     f.path ||= fillPath(sp, f.f);
-    ctx.globalAlpha = RO?.mono ? (f.kind === 1 ? 0.12 : 0.3) : (f.kind === 1 ? 0.22 : 0.92);
+    ctx.globalAlpha = (RO?.mono ? (f.kind === 1 ? 0.12 : 0.3) : (f.kind === 1 ? 0.22 : 0.92)) * layA(st.layer);
     ctx.fillStyle = RO?.mono ? '#555' : colorFor(st.color); ctx.fill(f.path, 'evenodd');
   }
   ctx.globalAlpha = 1;
@@ -1086,9 +1267,10 @@ function drawSpace(i, M, sDev, vr, quick, isModel) {
   let lastStyle = -1, lastDash = null;
   for (const g of P.groups) {
     if (g.max * sDev < minPx) continue;
-    const st = styles[g.style]; if (!layerOn[st.layer]) continue;
+    const st = styles[g.style]; if (!layVis(st.layer)) continue;
     if (!inter(g.bb, vr)) continue;
     g.path ||= buildPath(sp, g.idx);
+    if (hiLayer >= 0) ctx.globalAlpha = layA(st.layer);
     if (g.style !== lastStyle) {
       ctx.strokeStyle = RO?.mono ? '#000' : colorFor(st.color); lastStyle = g.style;
       const lwBase = RO?.lw ? Math.max((st.lw || 0) * RO.f, RO.min) / sDev : baseLW; // plotted line weight on exports
@@ -1100,14 +1282,15 @@ function drawSpace(i, M, sDev, vr, quick, isModel) {
     }
     ctx.stroke(g.path);
   }
-  ctx.setLineDash([]);
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
   // text
   const minTxt = quick ? 5 : 1.6;
   ctx.font = TEXT_FONT; ctx.textBaseline = 'alphabetic';
   let lastFill = '';
   for (const t of sp.texts) {
     if (t.h * sDev < minTxt) continue;
-    const st = styles[t.s]; if (!layerOn[st.layer]) continue;
+    const st = styles[t.s]; if (!layVis(st.layer)) continue;
+    if (hiLayer >= 0) ctx.globalAlpha = layA(st.layer);
     if (!inter(t.bb, vr)) continue;
     const col = RO?.mono ? '#000' : colorFor(st.color); if (col !== lastFill) { ctx.fillStyle = col; lastFill = col; }
     const c = Math.cos(t.r), s = Math.sin(t.r), wf = t.wf || 1;
@@ -1119,9 +1302,30 @@ function drawSpace(i, M, sDev, vr, quick, isModel) {
       ctx.fillText(l.s, 0, 0);
     }
   }
+  ctx.globalAlpha = 1;
   ctx.setTransform(M[0], M[1], M[2], M[3], M[4], M[5]);
 }
 
+// Hover marks for rooms/blocks: a tinted box around each spot, or a fixed-size ring when it is too small to see.
+function drawHiMarks(m, acc) {
+  const vr = viewRect(); ctx.lineWidth = 2; ctx.setLineDash([]);
+  if (m.dash) { // the overall extent of many objects: a dashed outline only
+    for (const bb of m.b) { const [X0, Y0] = w2s(bb[0], bb[3]), [X1, Y1] = w2s(bb[2], bb[1]); ctx.strokeStyle = acc; ctx.setLineDash([7, 5]); ctx.strokeRect(X0 - 4, Y0 - 4, X1 - X0 + 8, Y1 - Y0 + 8); ctx.setLineDash([]); }
+    return;
+  }
+  for (const bb of m.b) {
+    if (!inter(bb, vr)) continue;
+    const [X0, Y0] = w2s(bb[0], bb[3]), [X1, Y1] = w2s(bb[2], bb[1]);
+    const w = X1 - X0, h = Y1 - Y0, cx = (X0 + X1) / 2, cy = (Y0 + Y1) / 2;
+    if (w < 14 && h < 14) {
+      ctx.beginPath(); ctx.arc(cx, cy, 11, 0, Math.PI * 2); ctx.fillStyle = 'rgba(240,165,58,.25)'; ctx.fill(); ctx.strokeStyle = acc; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fillStyle = acc; ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(240,165,58,.16)'; ctx.fillRect(X0 - 3, Y0 - 3, w + 6, h + 6);
+      ctx.strokeStyle = acc; ctx.strokeRect(X0 - 3, Y0 - 3, w + 6, h + 6);
+    }
+  }
+}
 function strokeEntity(k, color, widthPx, M, sDev, fillA) {
   const P = prepareSpace(si), sp = P.sp, e = sp.ents[k];
   if (!e) return;
@@ -1179,6 +1383,8 @@ function drawOverlays() {
   }
   // measurements (screen space)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (simMarks && simMarks.s === si) drawHiMarks(simMarks, acc);
+  if (hiMarks && hiMarks.s === si) drawHiMarks(hiMarks, acc);
   if (exportPick && pickRect) {
     const [X0, Y0, X1, Y1] = pickRect; ctx.fillStyle = 'rgba(240,165,58,.12)'; ctx.fillRect(Math.min(X0, X1), Math.min(Y0, Y1), Math.abs(X1 - X0), Math.abs(Y1 - Y0));
     ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.strokeRect(Math.min(X0, X1), Math.min(Y0, Y1), Math.abs(X1 - X0), Math.abs(Y1 - Y0)); ctx.setLineDash([]);
@@ -1297,13 +1503,14 @@ function showInspector(k) {
   };
   const props = e.info.filter(i => i[3] !== 'attr'), attrs = e.info.filter(i => i[3] === 'attr');
   let html = '';
-  html += `<dl class="kv"><dt>Layer</dt><dd>${esc(e.l)}${L >= 0 && !layerOn[L] ? ' (hidden)' : ''}</dd></dl>`;
+  html += `<dl class="kv"><dt>Layer</dt><dd>${L >= 0 ? `<button class="lnk" id="iLayer" title="Show this layer in the Layers tab">${esc(e.l)}</button>` : esc(e.l)}${L >= 0 && !layerOn[L] ? ' (hidden)' : ''}</dd></dl>`;
   for (const p of props) { const [v, mono] = val(p); html += `<dl class="kv"><dt>${esc(p[0])}</dt><dd class="${mono ? 'mono' : ''}">${esc(v)}</dd></dl>`; }
   if (attrs.length) { html += `<div class="sec">Attributes</div>`; for (const p of attrs) html += `<dl class="kv"><dt>${esc(p[0])}</dt><dd>${esc(p[1] || '—')}</dd></dl>`; }
   if (e.b) { const [a] = fmtLen(e.b[2] - e.b[0]), [b] = fmtLen(e.b[3] - e.b[1]); html += `<dl class="kv"><dt>Extents</dt><dd class="mono">${esc(a)} wide\n${esc(b)} tall</dd></dl>`; }
   html += `<dl class="kv"><dt>Handle</dt><dd class="mono">${esc(e.h)}</dd></dl>`;
   const shIdx = si === 0 ? sheets.findIndex(sh => sh.k === k) : -1;
-  html += `<div class="acts">${shIdx >= 0 ? `<button class="sbtn" id="iSheet">Export this sheet</button>` : ''}<button class="sbtn" id="iZoom">Zoom to object</button>${L >= 0 ? `<button class="sbtn" id="iHide">Hide layer</button><button class="sbtn" id="iSolo">Show only this layer</button>` : ''}</div>`;
+  const blk = si === 0 && e.t === 'INSERT' ? model.blocks.find(b => b.list.some(it => it.ent === k && !it.nested)) : null;
+  html += `<div class="acts">${shIdx >= 0 ? `<button class="sbtn" id="iSheet">Export this sheet</button>` : ''}<button class="sbtn" id="iZoom">Zoom to object</button>${L >= 0 ? `<button class="sbtn" id="iHide">Hide layer</button><button class="sbtn" id="iSolo">Show only this layer</button><button class="sbtn" id="iSimL">Mark all on this layer · ${fmtN(layerBoxes(L).length)}</button>` : ''}${blk ? `<button class="sbtn" id="iSimB">Mark all copies of this block · ${fmtN(blk.list.length)}</button>` : ''}</div>`;
   $('#iBody').innerHTML = html;
   $('#insp').hidden = false;
   if (shIdx >= 0) $('#iSheet').onclick = () => openExport(null, shIdx);
@@ -1311,10 +1518,19 @@ function showInspector(k) {
   if (L >= 0) {
     $('#iHide').onclick = () => { layerOn[L] = false; sel = -1; $('#insp').hidden = true; afterLayers(); };
     $('#iSolo').onclick = () => { layerOn = layerOn.map((_, i) => i === L); afterLayers(); };
+    $('#iLayer').onclick = () => revealLayer(L, true);
+    $('#iSimL').onclick = () => setSimMarks({ s: si, b: layerBoxes(L) }, `${fmtN(layerBoxes(L).length)} on layer <b>${esc(e.l)}</b>`);
   }
+  if (blk) $('#iSimB').onclick = () => setSimMarks({ s: 0, b: blk.list.map(it => it.bb) }, `${fmtN(blk.list.length)} copies of <b>${esc(blk.name)}</b>`);
+  // keep the Layers tab pointing at this object's layer
+  if (L >= 0 && selLayer !== L) { if (!$('#pane-layers').hidden) revealLayer(L, false); else { selLayer = L; renderLayers(); } }
   resize();
 }
-$('#iClose').onclick = () => { sel = -1; $('#insp').hidden = true; resize(); invalidate(); };
+$('#iClose').onclick = () => { sel = -1; selLayer = -1; renderLayers(); $('#insp').hidden = true; resize(); invalidate(); };
+function setSimMarks(m, html) {
+  simMarks = m; $('#simChip').hidden = !m; if (m) $('#simTxt').innerHTML = 'Marked ' + html; invalidate();
+}
+$('#simClear').onclick = () => setSimMarks(null);
 
 // ---------------- search ----------------
 let searchIndex = null;
@@ -1365,7 +1581,8 @@ $('#results').addEventListener('click', (e) => {
   if (b.dataset.hit) gotoHit(+b.dataset.hit);
   if (b.dataset.blk) { document.querySelector('.tabs button[data-tab="blocks"]').click(); const i = +b.dataset.blk; blockHi = null; const btn = document.querySelector(`#blockList button[data-b="${i}"]`); $('#blockFilter').value = ''; renderBlocks(); document.querySelector(`#blockList button[data-b="${i}"]`)?.click(); $('#results').hidden = true; }
 });
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.search')) $('#results').hidden = true; });
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.search')) { $('#results').hidden = true; if (hiMarks && hiLayer < 0) { hiMarks = null; invalidate(); } } });
+hoverList($('#results'), 'button[data-hit], button[data-blk]', (r) => r.dataset.hit ? [model.spaces[0].texts[searchHits[+r.dataset.hit].ti].bb] : model.blocks[+r.dataset.blk].list.map(it => it.bb));
 
 // ---------------- tools ----------------
 const toolNames = { dist: 'Distance', area: 'Area', angle: 'Angle' };
@@ -1384,7 +1601,7 @@ function updateHint() {
   const h = $('#hint');
   if (!model) { h.textContent = 'Open a DWG or DXF file to start'; return; }
   if (model.spaces[si].kind === 'paper') h.textContent = 'Paper layout · Double-click inside a viewport to open that area in Model';
-  else if (tool === 'select') h.textContent = matchMedia('(pointer: coarse)').matches ? 'Drag to pan · Pinch to zoom · Tap a line to inspect it' : 'Drag to pan · Scroll to zoom · Click a line to inspect it';
+  else if (tool === 'select') h.textContent = matchMedia('(pointer: coarse)').matches ? 'Drag to pan · Pinch to zoom · Tap a line to inspect it' : 'Drag to pan · Scroll to zoom · Click a line to inspect it · ? for shortcuts';
   else h.textContent = 'Hold Shift to place a point without snapping · Esc to cancel';
 }
 function updateMeasureCard() {
@@ -1398,9 +1615,31 @@ function updateMeasureCard() {
   $('#mVal').textContent = show ? show.main : '—';
   $('#mSub').textContent = show ? show.sub : '';
   $('#mHow').textContent = tool === 'select' ? 'Pick a measuring tool to add more.' : toolHow[tool];
-  $('#mList').innerHTML = mine.slice().reverse().map((m) => { const v = measureValue(m); const i = measures.indexOf(m); return `<li><span class="ty">${toolNames[m.type]}</span><b>${esc(v ? v.main : '')}</b><button class="ibtn" data-del="${i}" aria-label="Delete measurement"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></li>`; }).join('');
+  const tot = measureTotals(mine);
+  $('#mTot').hidden = !tot; $('#mTot').innerHTML = tot || ''; $('#mCopy').hidden = !mine.length;
+  $('#mList').innerHTML = mine.slice().reverse().map((m) => { const v = measureValue(m); const i = measures.indexOf(m); return `<li data-m="${i}" title="Click to zoom to this measurement"><span class="ty">${toolNames[m.type]}</span><b>${esc(v ? v.main : '')}</b><button class="ibtn" data-del="${i}" aria-label="Delete measurement"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></li>`; }).join('');
 }
-$('#mList').addEventListener('click', (e) => { const b = e.target.closest('[data-del]'); if (b) { measures.splice(+b.dataset.del, 1); updateMeasureCard(); invalidate(); } });
+$('#mList').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-del]'); if (b) { measures.splice(+b.dataset.del, 1); updateMeasureCard(); invalidate(); return; }
+  const li = e.target.closest('li[data-m]'); if (!li) return;
+  const m = measures[+li.dataset.m]; const xs = m.pts.map(p => p[0]), ys = m.pts.map(p => p[1]);
+  const bx = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; const p = Math.max(bx[2] - bx[0], bx[3] - bx[1]) * 0.5 + 1;
+  zoomTo(padBox(bx, p), 0); flash = { box: bx, until: performance.now() + 1600 }; invalidate();
+});
+function lenOf(m) { let L = 0; for (let i = 1; i < m.pts.length; i++) L += Math.hypot(m.pts[i][0] - m.pts[i - 1][0], m.pts[i][1] - m.pts[i - 1][1]); return L; }
+function areaOf(m) { let A = 0; const p = m.pts; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; A += a[0] * b[1] - b[0] * a[1]; } return Math.abs(A) / 2; }
+function measureTotals(mine) {
+  const d = mine.filter(m => m.type === 'dist'), a = mine.filter(m => m.type === 'area'); let out = '';
+  if (d.length > 1) out += `<span>Total of ${d.length} distances <b>${esc(fmtLen(d.reduce((s, m) => s + lenOf(m), 0))[0])}</b></span>`;
+  if (a.length > 1) out += `<span>Total of ${a.length} areas <b>${esc(fmtArea(a.reduce((s, m) => s + areaOf(m), 0))[0])}</b></span>`;
+  return out;
+}
+$('#mCopy').onclick = () => {
+  const mine = measures.filter(m => m.si === si); if (!mine.length) return;
+  let txt = mine.map((m, i) => { const v = measureValue(m); return `${i + 1}\t${toolNames[m.type]}\t${v ? v.main : ''}\t${v ? v.sub : ''}`; }).join('\n');
+  const tot = measureTotals(mine).replace(/<\/span>/g, '\n').replace(/<[^>]+>/g, '').trim(); if (tot) txt += '\n\n' + tot;
+  try { navigator.clipboard.writeText(txt).then(() => toast('Copied ' + mine.length + ' measurement' + (mine.length === 1 ? '' : 's') + '. Paste them into Excel or a message.'), () => toast('Copy was blocked by the browser.')); } catch { toast('Copy was blocked by the browser.'); }
+};
 $('#mClear').onclick = () => { measures.splice(0, measures.length, ...measures.filter(m => m.si !== si)); if (mcur) mcur.pts = []; updateMeasureCard(); invalidate(); };
 $('#mClose').onclick = () => { if (tool !== 'select') setTool('select'); else { measures.splice(0, measures.length, ...measures.filter(m => m.si !== si)); updateMeasureCard(); invalidate(); } };
 function finishMeasure() {
@@ -1472,7 +1711,7 @@ cv.addEventListener('pointerup', (e) => {
   if (drag && !drag.moved && drag.button === 0 && model) {
     if (tool === 'select') {
       const k = pick(e.offsetX, e.offsetY); sel = k; hover = -1;
-      if (k >= 0) showInspector(k); else { $('#insp').hidden = true; resize(); }
+      if (k >= 0) showInspector(k); else { $('#insp').hidden = true; if (selLayer >= 0) { selLayer = -1; renderLayers(); } resize(); }
       invalidate();
     } else addMeasurePoint(e.offsetX, e.offsetY, e.shiftKey);
   }
@@ -1508,7 +1747,8 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === '/') { e.preventDefault(); $('#search').focus(); return; }
   if (k === 'escape' && exportPick) { exportPick = false; pickRect = null; stage.classList.toggle('tool-measure', tool !== 'select'); updateHint(); openExport(); invalidate(); return; }
-  if (k === 'escape') { if (mcur && mcur.pts.length) { mcur.pts = []; updateMeasureCard(); invalidate(); } else if (tool !== 'select') setTool('select'); else { sel = -1; $('#insp').hidden = true; searchHits = []; blockHi = null; renderBlocks(); resize(); } return; }
+  if (k === 'escape') { if (mcur && mcur.pts.length) { mcur.pts = []; updateMeasureCard(); invalidate(); } else if (tool !== 'select') setTool('select'); else { sel = -1; selLayer = -1; renderLayers(); $('#insp').hidden = true; searchHits = []; blockHi = null; setSimMarks(null); renderBlocks(); resize(); } return; }
+  if (e.key === '?') { e.preventDefault(); openKeys(); return; }
   if (k === 'enter' && mcur) { finishMeasure(); return; }
   if (k === 'v') setTool('select'); if (k === 'd') setTool('dist'); if (k === 'a') setTool('area'); if (k === 'g') setTool('angle');
   if (k === 'f') fit();
@@ -1516,7 +1756,12 @@ window.addEventListener('keydown', (e) => {
   if (k === 'backspace' && mcur && mcur.pts.length) { mcur.pts.pop(); updateMeasureCard(); invalidate(); }
 });
 $('#fitBtn').onclick = () => fit();
-$('#bgBtn').onclick = () => { bg = bg === 'dark' ? 'paper' : 'dark'; try { localStorage.setItem('ark-bg', bg); } catch { } if (model) renderLayers(); invalidate(); };
+function openKeys() { $('#keysDlg').hidden = false; $('#keysClose').focus(); }
+function closeKeys() { $('#keysDlg').hidden = true; }
+$('#keysClose').onclick = closeKeys;
+$('#keysDlg').addEventListener('click', (e) => { if (e.target.id === 'keysDlg') closeKeys(); });
+$('#keysDlg').addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === '?') { e.stopPropagation(); e.preventDefault(); closeKeys(); } });
+$('#bgBtn').onclick = () => { bg = bg === 'dark' ? 'paper' : 'dark'; try { localStorage.setItem('ark-bg', bg); } catch { } miniDirty = true; if (model) renderLayers(); invalidate(); };
 
 // ---------------- export (PDF / PNG) ----------------
 const PAPER = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
@@ -1934,7 +2179,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', invalidate
 new MutationObserver(invalidate).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 updateHint(); resize();
-window.__ark = { get model() { return model; }, get analysis() { return analysis; }, get view() { return view; }, set view(v) { view = v; invalidate(); }, get lastFrame() { return lastFrame; }, setSpace, zoomTo, pick };
+window.__ark = { get model() { return model; }, get analysis() { return analysis; }, get view() { return view; }, set view(v) { view = v; invalidate(); }, get lastFrame() { return lastFrame; }, get hiMarks() { return hiMarks; }, get simMarks() { return simMarks; }, setSpace, zoomTo, pick };
 </script>
 </body>
 </html>

@@ -772,6 +772,18 @@ export function buildModel(db, opts = {}) {
     const f2 = [Infinity, Infinity, -Infinity, -Infinity];
     for (const b of bs) { const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2; if (x >= fit[0] && x <= fit[2] && y >= fit[1] && y <= fit[3]) { f2[0] = Math.min(f2[0], b[0]); f2[1] = Math.min(f2[1], b[1]); f2[2] = Math.max(f2[2], b[2]); f2[3] = Math.max(f2[3], b[3]); } }
     if (f2[0] <= f2[2]) fit = f2;
+    // grow back outward: anything close to the main drawing belongs to it (a cover sheet with few objects,
+    // a sparse edge sheet); only objects far away from everything (stray copies) stay out
+    for (let pass = 0; pass < 8; pass++) {
+      const gap = Math.max(fit[2] - fit[0], fit[3] - fit[1]) * 0.1; let grew = false;
+      for (const b of bs) {
+        if (b[0] >= fit[0] && b[1] >= fit[1] && b[2] <= fit[2] && b[3] <= fit[3]) continue;
+        if (b[2] < fit[0] - gap || b[0] > fit[2] + gap || b[3] < fit[1] - gap || b[1] > fit[3] + gap) continue;
+        if (Math.max(b[2] - b[0], b[3] - b[1]) > gap * 20) continue; // a huge object (e.g. a construction line) does not drag the view
+        fit = [Math.min(fit[0], b[0]), Math.min(fit[1], b[1]), Math.max(fit[2], b[2]), Math.max(fit[3], b[3])]; grew = true;
+      }
+      if (!grew) break;
+    }
     return { full, fit };
   };
   const mb = robust(spaces[0].ents) || { full: [0, 0, 1000, 1000], fit: [0, 0, 1000, 1000] };
@@ -1014,7 +1026,7 @@ export function detectSheets(model) {
   for (const c of kept) {
     const b = c.box; let n = 0;
     for (const e of sp.ents) { if (!e.b) continue; const x = (e.b[0] + e.b[2]) / 2, y = (e.b[1] + e.b[3]) / 2; if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) n++; }
-    if (n < 12) continue;
+    if (n < 6) continue; // cover pages hold only a frame, a border and a few lines of text
     if (!hasTitleBlock(sp, c, b)) continue;
     // name: the largest text on the sheet, preferring text outside the title-block bands at the right and bottom
     const w = b[2] - b[0], h = b[3] - b[1]; let best = null, bestS = 0, any = null, anyS = 0;
@@ -1023,7 +1035,8 @@ export function detectSheets(model) {
       const str = t.lines.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim(); if (!str || str.length > 80) continue;
       const s = t.h * Math.max(...t.lines.map(l => l.hf || 1));
       if (s > anyS) { anyS = s; any = str; }
-      if (t.x < b[2] - w * 0.18 && t.y > b[1] + h * 0.12 && s > bestS) { bestS = s; best = str; }
+      // skip grid bubbles and other one- or two-character labels (A, B, 1, d')
+      if (str.replace(/\s/g, '').length >= 3 && t.x < b[2] - w * 0.18 && t.y > b[1] + h * 0.12 && s > bestS) { bestS = s; best = str; }
     }
     sheets.push({ k: c.k, box: b, name: best || any || '' });
   }
