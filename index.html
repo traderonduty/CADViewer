@@ -394,7 +394,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
         <p>Choose a DWG or DXF file, or drop one anywhere on this window. The file is read inside your browser and is never uploaded.</p>
         <button class="primary" id="startOpen"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V5h6l2 2h8v12z"/></svg>Open DWG or DXF</button>
         <ul><li>DWG from AutoCAD 2000 up to 2018 and later</li><li>ASCII DXF from any CAD program</li></ul>
-        <p class="note" id="appVer">Version 2026.12.17-2</p>
+        <p class="note" id="appVer">Version 2026.12.17-3</p>
       </div>
     </div>
     <div class="overlay" id="loading" hidden>
@@ -482,7 +482,7 @@ canvas#cv { position: absolute; inset: 0; width: 100%; height: 100%; touch-actio
 </div>
 
 <script type="module">
-import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.17-2';
+import { analyze, detectSheets, FG } from './dwg-model.js?v=2026.12.17-3';
 
 const $ = (s) => document.querySelector(s);
 const cv = $('#cv'); let ctx = cv.getContext('2d');
@@ -584,7 +584,7 @@ function invalidate() { if (!dirty) { dirty = true; requestAnimationFrame(frame)
 function frame() { if (dirty) render(); }
 
 // ---------------- loading ----------------
-const worker = new Worker(new URL('./worker.js?v=2026.12.17-2', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./worker.js?v=2026.12.17-3', import.meta.url), { type: 'module' });
 let loadT0 = 0, steps = [];
 function step(label) {
   const ul = $('#steps');
@@ -1120,7 +1120,10 @@ function drawMini() {
   const rx = clamp(X0, -2, cw + 2), ry = clamp(Y0, -2, ch + 2), rw = Math.max(3, clamp(X1, -2, cw + 2) - rx), rh = Math.max(3, clamp(Y1, -2, ch + 2) - ry);
   const all = vr[0] <= B[0] && vr[1] <= B[1] && vr[2] >= B[2] && vr[3] >= B[3];
   if (!all) { c.fillRect(rx, ry, rw, rh); c.strokeRect(rx, ry, rw, rh); } // the current view (skipped when it holds everything)
-  if (hov) { // hover marks: tinted boxes, or rings for things too small to see at this size
+  const objB = hover >= 0 && hover !== sel && tool === 'select' ? model.spaces[si].ents[hover]?.b : null;
+  const marks = hov ? hiMarks : objB ? { b: [objB] } : null;
+  if (marks) { // tinted boxes, or rings for things too small to see at this size
+    const hiMarks = marks;
     for (const bb of hiMarks.b) {
       const x0 = (bb[0] - B[0]) * k, x1 = (bb[2] - B[0]) * k, y0 = (B[3] - bb[3]) * k, y1 = (B[3] - bb[1]) * k;
       if (x1 < -6 || x0 > cw + 6 || y1 < -6 || y0 > ch + 6) continue;
@@ -1393,7 +1396,7 @@ function drawOverlays() {
       });
       ctx.setLineDash([]);
     }
-    if (hover >= 0 && hover !== sel && tool === 'select') strokeEntity(hover, 'rgba(240,165,58,.65)', 2, M, sDev, 0);
+    // the object under the mouse is not highlighted on the drawing; it is marked on the overview map instead
     if (sel >= 0) strokeEntity(sel, acc, 2.6, M, sDev, 0.12);
     if (flash && now < flash.until) {
       ctx.setTransform(M[0], M[1], M[2], M[3], M[4], M[5]);
@@ -1406,7 +1409,7 @@ function drawOverlays() {
   // measurements (screen space)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (simMarks && simMarks.s === si) drawHiMarks(simMarks, acc);
-  // hover marks (from the side panels) are shown on the overview map only, not on the drawing
+  if (hiMarks && hiMarks.s === si) drawHiMarks(hiMarks, acc);
   if (exportPick && pickRect) {
     const [X0, Y0, X1, Y1] = pickRect; ctx.fillStyle = 'rgba(240,165,58,.12)'; ctx.fillRect(Math.min(X0, X1), Math.min(Y0, Y1), Math.abs(X1 - X0), Math.abs(Y1 - Y0));
     ctx.strokeStyle = acc; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.strokeRect(Math.min(X0, X1), Math.min(Y0, Y1), Math.abs(X1 - X0), Math.abs(Y1 - Y0)); ctx.setLineDash([]);
